@@ -206,6 +206,67 @@ func TestExportReportPDFHandler_Success(t *testing.T) {
 		mockReportService.AssertExpectations(t)
 	})
 
+	t.Run("Success Export PDF - With Location Details", func(t *testing.T) {
+		mockReportService := new(ReportServiceMock)
+		mockUserService := new(UserServiceMock)
+
+		userID := uint(1)
+		role := "staf"
+		user := domain.User{
+			ID:   userID,
+			Nama: "Pegawai Lapangan",
+			Role: role,
+			Jabatan: &domain.RefJabatan{
+				NamaJabatan: "Staf Ketentraman dan Ketertiban",
+			},
+		}
+
+		alamat := "Jl. Sudirman No. 45, RT 01/RW 04"
+		lat := "-6.2088"
+		long := "106.8456"
+
+		reports := []domain.Laporan{
+			{
+				ID:             1,
+				UserID:         &userID,
+				JudulKegiatan:  "Penertiban PKL",
+				DeskripsiHasil: "Menertibkan 5 lapak PKL liar secara persuasif dan tertib.",
+				AlamatLokasi:   &alamat,
+				LokasiLat:      &lat,
+				LokasiLong:     &long,
+				WaktuPelaporan: time.Now(),
+				TipeLaporan:    false,
+			},
+		}
+
+		mockUserService.On("GetUserByID", userID).Return(&user, nil)
+		mockReportService.On("GetAllReports", mock.Anything, "staf", userID).Return(reports, int64(1), nil)
+
+		app := fiber.New()
+		h := NewReportHandler(mockReportService, mockUserService)
+
+		app.Use(func(c fiber.Ctx) error {
+			c.Locals("user_id", float64(userID))
+			c.Locals("role", role)
+			return c.Next()
+		})
+
+		app.Get("/export/pdf", h.ExportReportPDFHandler)
+
+		req := httptest.NewRequest(http.MethodGet, "/export/pdf?start_date=2024-03-01&end_date=2024-03-31", nil)
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
+
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "application/pdf", resp.Header.Get("Content-Type"))
+
+		body, _ := io.ReadAll(resp.Body)
+		assert.NotEmpty(t, body)
+
+		mockUserService.AssertExpectations(t)
+		mockReportService.AssertExpectations(t)
+	})
+
 	t.Run("Success Export PDF - Lurah User (All Users)", func(t *testing.T) {
 		mockReportService := new(ReportServiceMock)
 		mockUserService := new(UserServiceMock)

@@ -415,19 +415,31 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		if charsPerLine < 1 {
 			charsPerLine = 1
 		}
-		lineCount := 0
-		words := strings.Fields(text)
-		currentLen := 0
-		for _, w := range words {
-			if currentLen+len(w)+1 > charsPerLine {
-				lineCount++
-				currentLen = len(w)
-			} else {
-				currentLen += len(w) + 1
+		totalLines := 0
+		paragraphs := strings.Split(text, "\n")
+		for _, para := range paragraphs {
+			words := strings.Fields(para)
+			if len(words) == 0 {
+				totalLines++
+				continue
 			}
+			lineCount := 0
+			currentLen := 0
+			for _, w := range words {
+				if currentLen+len(w)+1 > charsPerLine {
+					lineCount++
+					currentLen = len(w)
+				} else {
+					currentLen += len(w) + 1
+				}
+			}
+			lineCount++
+			totalLines += lineCount
 		}
-		lineCount++ 
-		return lineCount
+		if totalLines < 1 {
+			totalLines = 1
+		}
+		return totalLines
 	}
 
 	rowFillAlt := false 
@@ -444,6 +456,32 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		}
 
 		judul := laporan.JudulKegiatan
+
+		// Format info lokasi pelaporan (alamat & koordinat) jika tersedia (Opsi 1)
+		var locParts []string
+		if laporan.AlamatLokasi != nil && strings.TrimSpace(*laporan.AlamatLokasi) != "" {
+			locParts = append(locParts, strings.TrimSpace(*laporan.AlamatLokasi))
+		}
+		lat := ""
+		if laporan.LokasiLat != nil {
+			lat = strings.TrimSpace(*laporan.LokasiLat)
+		}
+		long := ""
+		if laporan.LokasiLong != nil {
+			long = strings.TrimSpace(*laporan.LokasiLong)
+		}
+		if lat != "" && long != "" {
+			locParts = append(locParts, fmt.Sprintf("(%s, %s)", lat, long))
+		} else if lat != "" {
+			locParts = append(locParts, fmt.Sprintf("(Lat: %s)", lat))
+		} else if long != "" {
+			locParts = append(locParts, fmt.Sprintf("(Long: %s)", long))
+		}
+
+		if len(locParts) > 0 {
+			judul += "\n\nLokasi:\n" + strings.Join(locParts, "\n")
+		}
+
 		desc := laporan.DeskripsiHasil
 		tanggal := fmt.Sprintf("%02d/%02d/%d\n%02d:%02d", laporan.WaktuPelaporan.Day(), int(laporan.WaktuPelaporan.Month()), laporan.WaktuPelaporan.Year(), laporan.WaktuPelaporan.Hour(), laporan.WaktuPelaporan.Minute())
 
