@@ -30,12 +30,21 @@ type CreateUserRequest struct {
 
 // UpdateUserRequest adalah DTO untuk request update user.
 type UpdateUserRequest struct {
-	NIP          string `json:"nip"`
-	Nama         string `json:"nama"`
-	Password     string `json:"password"` // Optional, jika kosong password tidak diupdate
-	Role         string `json:"role"`
-	JabatanID    *uint  `json:"jabatan_id"`
-	SupervisorID *uint  `json:"supervisor_id"`
+	NIP                      string `json:"nip"`
+	Nama                     string `json:"nama"`
+	Password                 string `json:"password"` // Optional, jika kosong password tidak diupdate
+	Role                     string `json:"role"`
+	JabatanID                *uint  `json:"jabatan_id"`
+	SupervisorID             *uint  `json:"supervisor_id"`
+	ReassignFromSupervisorID *uint  `json:"reassign_from_supervisor_id"`
+	ReassignToSupervisorID   *uint  `json:"reassign_to_supervisor_id"`
+}
+
+// ReassignSupervisorRequest adalah DTO untuk memindahkan supervisor bawahan secara massal.
+type ReassignSupervisorRequest struct {
+	FromSupervisorID uint   `json:"from_supervisor_id"`
+	ToSupervisorID   uint   `json:"to_supervisor_id"`
+	UserIDs          []uint `json:"user_ids"`
 }
 
 // ChangePasswordRequest adalah DTO untuk request ubah password.
@@ -57,6 +66,7 @@ type UserService interface {
 	UpdateFCMToken(userID uint, token string) error
 	GetSupervisors(roleFilter string) ([]domain.User, error)
 	GetUsersByRoles(roles []string) ([]domain.User, error)
+	ReassignSupervisor(req ReassignSupervisorRequest) (int64, error)
 }
 
 // userService adalah implementasi dari UserService.
@@ -218,6 +228,7 @@ func (s *userService) UpdateUser(id uint, req UpdateUserRequest, requesterRole s
 	}
 
 	// Update fields jika disediakan
+	oldRoleLower := strings.ToLower(existingUser.Role)
 	if req.Nama != "" {
 		existingUser.Nama = req.Nama
 	}
@@ -247,6 +258,34 @@ func (s *userService) UpdateUser(id uint, req UpdateUserRequest, requesterRole s
 	err = s.userRepo.Update(existingUser)
 	if err != nil {
 		return nil, errors.New("gagal memperbarui data user")
+	}
+
+	// Auto-reassign bawahan saat pergantian pejabat
+	if req.ReassignFromSupervisorID != nil && *req.ReassignFromSupervisorID > 0 && *req.ReassignFromSupervisorID != id {
+		if _, err := s.userRepo.ReassignSupervisor(*req.ReassignFromSupervisorID, id, nil); err != nil {
+			return nil, errors.New("gagal memindahkan bawahan dari supervisor lama")
+		}
+	} else {
+		newRoleLower := strings.ToLower(existingUser.Role)
+		isNewSekertaris := newRoleLower == "sekertaris" || newRoleLower == "sekretaris"
+		wasSekertaris := oldRoleLower == "sekertaris" || oldRoleLower == "sekretaris"
+		if isNewSekertaris && !wasSekertaris {
+			if existingSekertaris, err := s.userRepo.FindByRoles([]string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}); err == nil {
+				for _, oldSup := range existingSekertaris {
+					if oldSup.ID != id {
+						if _, err := s.userRepo.ReassignSupervisor(oldSup.ID, id, nil); err != nil {
+							return nil, errors.New("gagal memindahkan bawahan dari sekertaris lama")
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if req.ReassignToSupervisorID != nil && *req.ReassignToSupervisorID > 0 && *req.ReassignToSupervisorID != id {
+		if _, err := s.userRepo.ReassignSupervisor(id, *req.ReassignToSupervisorID, nil); err != nil {
+			return nil, errors.New("gagal memindahkan bawahan ke supervisor baru")
+		}
 	}
 
 	// Return user yang sudah diupdate
@@ -468,4 +507,36 @@ func (s *userService) UpdateFCMToken(userID uint, token string) error {
 	}
 
 	return nil
+}
+
+func isSupervisorRole(role string) bool {
+	switch strings.ToLower(role) {
+	case "lurah", "sekertaris", "sekretaris", "kasi", "atasan", "admin":
+		return true
+	default:
+		return false
+	}
+}
+
+// ReassignSupervisor memindahkan supervisor_id bawahan secara massal ke supervisor baru.
+func (s *userService) ReassignSupervisor(req ReassignSupervisorRequest) (int64, error) {
+	if req.ToSupervisorID == 0 {
+		return 0, errors.New("supervisor tujuan wajib diisi")
+	}
+	if req.FromSupervisorID == 0 && len(req.UserIDs) == 0 {
+		return 0, errors.New("from_supervisor_id atau user_ids wajib diisi")
+	}
+	if req.FromSupervisorID > 0 && req.FromSupervisorID == req.ToSupervisorID {
+		return 0, errors.New("supervisor asal dan tujuan tidak boleh sama")
+	}
+
+	toSupervisor, err := s.userRepo.FindByID(req.ToSupervisorID)
+	if err != nil || toSupervisor == nil {
+		return 0, errors.New("supervisor tujuan tidak ditemukan")
+	}
+	if !isSupervisorRole(toSupervisor.Role) {
+		return 0, errors.New("user tujuan bukan pejabat/atasan")
+	}
+
+	return s.userRepo.ReassignSupervisor(req.FromSupervisorID, req.ToSupervisorID, req.UserIDs)
 }

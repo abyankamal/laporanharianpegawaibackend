@@ -96,6 +96,11 @@ func (m *UserRepositoryMock) FindSupervisors(roleFilter string) ([]domain.User, 
 	return args.Get(0).([]domain.User), args.Error(1)
 }
 
+func (m *UserRepositoryMock) ReassignSupervisor(fromSupervisorID uint, toSupervisorID uint, userIDs []uint) (int64, error) {
+	args := m.Called(fromSupervisorID, toSupervisorID, userIDs)
+	return args.Get(0).(int64), args.Error(1)
+}
+
 // ============================================================
 // ReportRepositoryMock
 // ============================================================

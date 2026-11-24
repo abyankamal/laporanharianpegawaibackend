@@ -49,6 +49,9 @@ func TestRoutes_SetupAndRESTfulAliases(t *testing.T) {
 		{"PATCH", "/api/mobile/tasks/1"},
 
 		// Web routes
+		{"POST", "/api/web/users/reassign-supervisor"},
+		{"PUT", "/api/web/users/reassign-supervisor"},
+		{"PATCH", "/api/web/users/reassign-supervisor"},
 		{"PATCH", "/api/web/users/1/password"},
 		{"PATCH", "/api/web/users/1"},
 		{"PATCH", "/api/web/izin/1/approve"},

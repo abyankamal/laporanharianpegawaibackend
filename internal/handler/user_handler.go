@@ -412,3 +412,20 @@ func (h *UserHandler) UpdateFCMToken(c fiber.Ctx) error {
 	// 4. Return response
 	return SendSuccess(c, fiber.StatusOK, "FCM Token berhasil diperbarui", nil)
 }
+
+// ReassignSupervisor memindahkan supervisor bawahan secara massal.
+func (h *UserHandler) ReassignSupervisor(c fiber.Ctx) error {
+	var req service.ReassignSupervisorRequest
+	if err := c.Bind().Body(&req); err != nil {
+		return SendError(c, fiber.StatusBadRequest, "Format request tidak valid")
+	}
+
+	affected, err := h.userService.ReassignSupervisor(req)
+	if err != nil {
+		return ErrorResponse(c, err)
+	}
+
+	return SendSuccess(c, fiber.StatusOK, "Supervisor bawahan berhasil dipindahkan", fiber.Map{
+		"affected_rows": affected,
+	})
+}

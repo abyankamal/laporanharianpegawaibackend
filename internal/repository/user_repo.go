@@ -22,6 +22,7 @@ type UserRepository interface {
 	UpdateFCMToken(userID uint, token string) error
 	FindByRoles(roles []string) ([]domain.User, error)
 	FindSupervisors(roleFilter string) ([]domain.User, error)
+	ReassignSupervisor(fromSupervisorID uint, toSupervisorID uint, userIDs []uint) (int64, error)
 }
 
 // userRepository adalah implementasi dari UserRepository.
@@ -253,4 +254,18 @@ func (r *userRepository) FindSupervisors(roleFilter string) ([]domain.User, erro
 	}
 
 	return users, nil
+}
+
+// ReassignSupervisor memindahkan supervisor_id bawahan secara massal ke supervisor baru.
+func (r *userRepository) ReassignSupervisor(fromSupervisorID uint, toSupervisorID uint, userIDs []uint) (int64, error) {
+	query := r.db.Model(&domain.User{}).Where("id != ?", toSupervisorID)
+	if fromSupervisorID > 0 {
+		query = query.Where("supervisor_id = ?", fromSupervisorID)
+	}
+	if len(userIDs) > 0 {
+		query = query.Where("id IN ?", userIDs)
+	}
+
+	result := query.Update("supervisor_id", toSupervisorID)
+	return result.RowsAffected, result.Error
 }

@@ -374,3 +374,107 @@ func TestGetUserByID_LurahDynamicSupervisor(t *testing.T) {
 	mockSupervisorRepo.AssertExpectations(t)
 }
 
+func TestReassignSupervisor(t *testing.T) {
+	t.Run("Success - bulk reassign from old supervisor to new sekertaris", func(t *testing.T) {
+		mockUserRepo := new(mocks.UserRepositoryMock)
+		mockSupervisorRepo := new(mocks.SupervisorRepositoryMock)
+
+		newSup := &domain.User{ID: 10, Nama: "Sekertaris Baru", Role: "sekertaris"}
+		mockUserRepo.On("FindByID", uint(10)).Return(newSup, nil)
+		mockUserRepo.On("ReassignSupervisor", uint(5), uint(10), []uint(nil)).Return(int64(4), nil)
+
+		userSvc := NewUserService(mockUserRepo, mockSupervisorRepo)
+		affected, err := userSvc.ReassignSupervisor(ReassignSupervisorRequest{
+			FromSupervisorID: 5,
+			ToSupervisorID:   10,
+		})
+
+		assert.NoError(t, err)
+		assert.Equal(t, int64(4), affected)
+		mockUserRepo.AssertExpectations(t)
+	})
+
+	t.Run("Fail - target supervisor is staf", func(t *testing.T) {
+		mockUserRepo := new(mocks.UserRepositoryMock)
+		mockSupervisorRepo := new(mocks.SupervisorRepositoryMock)
+
+		stafUser := &domain.User{ID: 10, Nama: "Staf Biasa", Role: "staf"}
+		mockUserRepo.On("FindByID", uint(10)).Return(stafUser, nil)
+
+		userSvc := NewUserService(mockUserRepo, mockSupervisorRepo)
+		affected, err := userSvc.ReassignSupervisor(ReassignSupervisorRequest{
+			FromSupervisorID: 5,
+			ToSupervisorID:   10,
+		})
+
+		assert.Error(t, err)
+		assert.Equal(t, int64(0), affected)
+		assert.Equal(t, "user tujuan bukan pejabat/atasan", err.Error())
+		mockUserRepo.AssertNotCalled(t, "ReassignSupervisor")
+	})
+
+	t.Run("Fail - missing source and user_ids", func(t *testing.T) {
+		mockUserRepo := new(mocks.UserRepositoryMock)
+		mockSupervisorRepo := new(mocks.SupervisorRepositoryMock)
+
+		userSvc := NewUserService(mockUserRepo, mockSupervisorRepo)
+		_, err := userSvc.ReassignSupervisor(ReassignSupervisorRequest{
+			ToSupervisorID: 10,
+		})
+
+		assert.Error(t, err)
+		assert.Equal(t, "from_supervisor_id atau user_ids wajib diisi", err.Error())
+	})
+}
+
+func TestUpdateUser_AutoReassignSekertaris(t *testing.T) {
+	t.Run("Auto-reassign subordinates when user promoted to sekertaris", func(t *testing.T) {
+		mockUserRepo := new(mocks.UserRepositoryMock)
+		mockSupervisorRepo := new(mocks.SupervisorRepositoryMock)
+
+		targetUser := &domain.User{ID: 10, NIP: "123", Nama: "Budi", Role: "staf"}
+		oldSekertaris := domain.User{ID: 5, NIP: "456", Nama: "Siti", Role: "sekertaris"}
+		updatedUser := &domain.User{ID: 10, NIP: "123", Nama: "Budi", Role: "sekertaris"}
+
+		mockUserRepo.On("FindByID", uint(10)).Return(targetUser, nil).Once()
+		mockUserRepo.On("Update", mock.MatchedBy(func(u *domain.User) bool {
+			return u.ID == 10 && u.Role == "sekertaris"
+		})).Return(nil).Once()
+		mockUserRepo.On("FindByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).
+			Return([]domain.User{oldSekertaris, *updatedUser}, nil).Once()
+		mockUserRepo.On("ReassignSupervisor", uint(5), uint(10), []uint(nil)).Return(int64(3), nil).Once()
+		mockUserRepo.On("FindByID", uint(10)).Return(updatedUser, nil).Once()
+
+		userSvc := NewUserService(mockUserRepo, mockSupervisorRepo)
+		res, err := userSvc.UpdateUser(10, UpdateUserRequest{Role: "sekertaris"}, "lurah")
+
+		assert.NoError(t, err)
+		assert.Equal(t, "sekertaris", res.Role)
+		mockUserRepo.AssertExpectations(t)
+	})
+
+	t.Run("Explicit reassign_from_supervisor_id on UpdateUser", func(t *testing.T) {
+		mockUserRepo := new(mocks.UserRepositoryMock)
+		mockSupervisorRepo := new(mocks.SupervisorRepositoryMock)
+
+		fromID := uint(5)
+		targetUser := &domain.User{ID: 10, NIP: "123", Nama: "Budi", Role: "staf"}
+		updatedUser := &domain.User{ID: 10, NIP: "123", Nama: "Budi", Role: "sekertaris"}
+
+		mockUserRepo.On("FindByID", uint(10)).Return(targetUser, nil).Once()
+		mockUserRepo.On("Update", mock.AnythingOfType("*domain.User")).Return(nil).Once()
+		mockUserRepo.On("ReassignSupervisor", uint(5), uint(10), []uint(nil)).Return(int64(2), nil).Once()
+		mockUserRepo.On("FindByID", uint(10)).Return(updatedUser, nil).Once()
+
+		userSvc := NewUserService(mockUserRepo, mockSupervisorRepo)
+		res, err := userSvc.UpdateUser(10, UpdateUserRequest{
+			Role:                     "sekertaris",
+			ReassignFromSupervisorID: &fromID,
+		}, "lurah")
+
+		assert.NoError(t, err)
+		assert.Equal(t, "sekertaris", res.Role)
+		mockUserRepo.AssertExpectations(t)
+	})
+}
+

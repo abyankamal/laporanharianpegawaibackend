@@ -47,6 +47,9 @@ func (m *dummyUserService) UpdateProfilePhoto(userID uint, fileHeader *multipart
 func (m *dummyUserService) UpdateFCMToken(userID uint, token string) error { return nil }
 func (m *dummyUserService) GetSupervisors(roleFilter string) ([]domain.User, error) { return nil, nil }
 func (m *dummyUserService) GetUsersByRoles(roles []string) ([]domain.User, error) { return nil, nil }
+func (m *dummyUserService) ReassignSupervisor(req service.ReassignSupervisorRequest) (int64, error) {
+	return 0, nil
+}
 
 // Mock TaskService
 type dummyTaskService struct {

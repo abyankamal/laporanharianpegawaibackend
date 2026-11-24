@@ -142,6 +142,11 @@ func (m *UserServiceMock) GetUsersByRoles(roles []string) ([]domain.User, error)
 	return args.Get(0).([]domain.User), args.Error(1)
 }
 
+func (m *UserServiceMock) ReassignSupervisor(req service.ReassignSupervisorRequest) (int64, error) {
+	args := m.Called(req)
+	return args.Get(0).(int64), args.Error(1)
+}
+
 // ============================================================
 // Test ExportReportPDFHandler
 // ============================================================
