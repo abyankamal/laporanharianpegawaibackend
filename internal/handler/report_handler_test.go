@@ -180,6 +180,7 @@ func TestExportReportPDFHandler_Success(t *testing.T) {
 		}
 
 		mockUserService.On("GetUserByID", userID).Return(&user, nil)
+		mockUserService.On("GetUsersByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).Return([]domain.User{}, nil).Maybe()
 		mockReportService.On("GetAllReports", mock.Anything, "staf", userID).Return(reports, int64(1), nil)
 
 		// 2. Setup Fiber
@@ -245,6 +246,7 @@ func TestExportReportPDFHandler_Success(t *testing.T) {
 		}
 
 		mockUserService.On("GetUserByID", userID).Return(&user, nil)
+		mockUserService.On("GetUsersByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).Return([]domain.User{}, nil).Maybe()
 		mockReportService.On("GetAllReports", mock.Anything, "staf", userID).Return(reports, int64(1), nil)
 
 		app := fiber.New()
@@ -294,6 +296,7 @@ func TestExportReportPDFHandler_Success(t *testing.T) {
 		}
 
 		mockUserService.On("GetAllUsers").Return(users, nil)
+		mockUserService.On("GetUsersByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).Return([]domain.User{}, nil).Maybe()
 		// It will call GetAllReports for each user in targetUsers (Staff 1 and Lurah)
 		// We expect two calls, one for userID 1 and one for userID 2
 		mockReportService.On("GetAllReports", mock.Anything, "lurah", userID).Return(reports, int64(1), nil).Twice()
@@ -339,6 +342,9 @@ func TestExportReportPDFHandler_Success(t *testing.T) {
 		}
 
 		mockUserService.On("GetUserByID", targetUserID).Return(&targetUser, nil)
+		mockUserService.On("GetUsersByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).Return([]domain.User{
+			{ID: requesterID, Nama: "Sekretaris Baru", NIP: "199001012020011001", Role: "sekertaris"},
+		}, nil).Once()
 		mockReportService.On("GetAllReports", mock.Anything, "sekertaris", requesterID).Return(reports, int64(1), nil)
 
 		app := fiber.New()
@@ -384,6 +390,7 @@ func TestExportReportPDFHandler_Success(t *testing.T) {
 
 		mockUserService.On("GetUserByID", uint(1)).Return(&user1, nil)
 		mockUserService.On("GetUserByID", uint(3)).Return(&user3, nil)
+		mockUserService.On("GetUsersByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).Return([]domain.User{}, nil).Maybe()
 		mockReportService.On("GetAllReports", mock.Anything, "lurah", requesterID).Return(reports, int64(1), nil)
 
 		app := fiber.New()

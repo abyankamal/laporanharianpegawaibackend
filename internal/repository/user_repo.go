@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -173,8 +174,20 @@ func (r *userRepository) DeleteWithCleanup(id uint) ([]string, error) {
 		tx.Model(&domain.PengajuanIzin{}).Where("approved_by = ?", id).Update("approved_by", nil)
 		tx.Where("user_id = ?", id).Delete(&domain.PengajuanIzin{})
 
-		// 9. Nullify supervisor_id bagi yang dibawahi user ini
-		tx.Model(&domain.User{}).Where("supervisor_id = ?", id).Update("supervisor_id", nil)
+		// 9. Pindahkan supervisor_id bawahan ke sekertaris pengganti jika ada, atau nullify
+		var replacementID *uint
+		roleLower := strings.ToLower(user.Role)
+		if roleLower == "sekertaris" || roleLower == "sekretaris" {
+			var replacement domain.User
+			if err := tx.Where("id != ? AND LOWER(role) IN ?", id, []string{"sekertaris", "sekretaris"}).First(&replacement).Error; err == nil {
+				replacementID = &replacement.ID
+			}
+		}
+		if replacementID != nil {
+			tx.Model(&domain.User{}).Where("supervisor_id = ?", id).Update("supervisor_id", *replacementID)
+		} else {
+			tx.Model(&domain.User{}).Where("supervisor_id = ?", id).Update("supervisor_id", nil)
+		}
 
 		// 10. Akhirnya hapus User
 		if err := tx.Delete(&domain.User{}, id).Error; err != nil {

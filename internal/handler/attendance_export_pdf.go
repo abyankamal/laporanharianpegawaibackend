@@ -61,6 +61,17 @@ func (h *AbsensiHandler) ExportPDF(c fiber.Ctx) error {
 			sekretaris = &users[i]
 		}
 	}
+	if sekretaris == nil {
+		for i, u := range users {
+			if u.Jabatan != nil {
+				jab := strings.ToLower(u.Jabatan.NamaJabatan)
+				if jab == "sekertaris" || jab == "sekretaris" {
+					sekretaris = &users[i]
+					break
+				}
+			}
+		}
+	}
 
 	// Tentukan hari libur (weekend + hari libur nasional)
 	daysInMonth := time.Date(tahun, time.Month(bulan)+1, 0, 0, 0, 0, 0, time.Local).Day()

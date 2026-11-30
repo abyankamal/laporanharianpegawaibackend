@@ -186,6 +186,14 @@ func (s *userService) CreateUser(req CreateUserRequest) (*domain.User, error) {
 		return nil, errors.New("gagal membuat user")
 	}
 
+	// Auto-reassign bawahan jika user baru adalah sekertaris
+	roleLower := strings.ToLower(user.Role)
+	if roleLower == "sekertaris" || roleLower == "sekretaris" {
+		if err := reassignSubordinatesToSekretaris(s.userRepo, user.ID); err != nil {
+			return nil, err
+		}
+	}
+
 	// Return user yang baru dibuat
 	createdUser, err := s.userRepo.FindByID(user.ID)
 	if err != nil {
@@ -270,14 +278,8 @@ func (s *userService) UpdateUser(id uint, req UpdateUserRequest, requesterRole s
 		isNewSekertaris := newRoleLower == "sekertaris" || newRoleLower == "sekretaris"
 		wasSekertaris := oldRoleLower == "sekertaris" || oldRoleLower == "sekretaris"
 		if isNewSekertaris && !wasSekertaris {
-			if existingSekertaris, err := s.userRepo.FindByRoles([]string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}); err == nil {
-				for _, oldSup := range existingSekertaris {
-					if oldSup.ID != id {
-						if _, err := s.userRepo.ReassignSupervisor(oldSup.ID, id, nil); err != nil {
-							return nil, errors.New("gagal memindahkan bawahan dari sekertaris lama")
-						}
-					}
-				}
+			if err := reassignSubordinatesToSekretaris(s.userRepo, id); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -539,4 +541,33 @@ func (s *userService) ReassignSupervisor(req ReassignSupervisorRequest) (int64, 
 	}
 
 	return s.userRepo.ReassignSupervisor(req.FromSupervisorID, req.ToSupervisorID, req.UserIDs)
+}
+
+// reassignSubordinatesToSekretaris memindahkan bawahan dari sekertaris lama (atau staf tanpa supervisor) ke sekertaris baru.
+func reassignSubordinatesToSekretaris(userRepo repository.UserRepository, newSekretarisID uint) error {
+	if existingSekertaris, err := userRepo.FindByRoles([]string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}); err == nil {
+		for _, oldSup := range existingSekertaris {
+			if oldSup.ID != newSekretarisID {
+				if _, err := userRepo.ReassignSupervisor(oldSup.ID, newSekretarisID, nil); err != nil {
+					return errors.New("gagal memindahkan bawahan dari sekertaris lama")
+				}
+			}
+		}
+	}
+
+	if stafUsers, err := userRepo.FindByRoles([]string{"staf", "Staf"}); err == nil {
+		var unassignedIDs []uint
+		for _, u := range stafUsers {
+			if u.ID != newSekretarisID && u.SupervisorID == nil {
+				unassignedIDs = append(unassignedIDs, u.ID)
+			}
+		}
+		if len(unassignedIDs) > 0 {
+			if _, err := userRepo.ReassignSupervisor(0, newSekretarisID, unassignedIDs); err != nil {
+				return errors.New("gagal memindahkan staf tanpa atasan ke sekertaris baru")
+			}
+		}
+	}
+
+	return nil
 }

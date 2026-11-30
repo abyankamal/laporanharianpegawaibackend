@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -105,7 +106,17 @@ func (s *adminService) CreatePegawaiAdmin(req *domain.User) error {
 	req.Password = string(hashedPassword)
 
 	// 4. Simpan ke database
-	return s.userRepo.Create(req)
+	if err := s.userRepo.Create(req); err != nil {
+		return err
+	}
+
+	// 5. Auto-reassign bawahan jika user baru adalah sekertaris
+	roleLower := strings.ToLower(req.Role)
+	if roleLower == "sekertaris" || roleLower == "sekretaris" {
+		return reassignSubordinatesToSekretaris(s.userRepo, req.ID)
+	}
+
+	return nil
 }
 
 func (s *adminService) UpdatePegawaiAdmin(userID uint, req *domain.User) error {
@@ -122,6 +133,8 @@ func (s *adminService) UpdatePegawaiAdmin(userID uint, req *domain.User) error {
 			return errors.New("NIP sudah terdaftar pada pengguna lain")
 		}
 	}
+
+	oldRoleLower := strings.ToLower(existingUser.Role)
 
 	// 3. Update field
 	existingUser.NIP = req.NIP
@@ -141,7 +154,19 @@ func (s *adminService) UpdatePegawaiAdmin(userID uint, req *domain.User) error {
 	}
 
 	// 5. Simpan Perubahan
-	return s.userRepo.Update(existingUser)
+	if err := s.userRepo.Update(existingUser); err != nil {
+		return err
+	}
+
+	// 6. Auto-reassign bawahan jika dipromosikan menjadi sekertaris
+	newRoleLower := strings.ToLower(existingUser.Role)
+	isNewSekertaris := newRoleLower == "sekertaris" || newRoleLower == "sekretaris"
+	wasSekertaris := oldRoleLower == "sekertaris" || oldRoleLower == "sekretaris"
+	if isNewSekertaris && !wasSekertaris {
+		return reassignSubordinatesToSekretaris(s.userRepo, existingUser.ID)
+	}
+
+	return nil
 }
 
 func (s *adminService) DeletePegawaiAdmin(userID uint) error {

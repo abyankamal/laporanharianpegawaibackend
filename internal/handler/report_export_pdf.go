@@ -575,6 +575,41 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		pdf.SetXY(startX, startY+rowH)
 	}
 
+	// Siapkan fallback pejabat penilai jika supervisor_id user kosong (mis. akun atasan lama telah dihapus)
+	var fallbackSekretaris, fallbackLurah *domain.User
+	needSekretarisFallback, needLurahFallback := false, false
+	for i := range targetUsers {
+		u := &targetUsers[i]
+		r := strings.ToLower(u.Role)
+		switch r {
+		case "sekertaris", "sekretaris":
+			if fallbackSekretaris == nil {
+				fallbackSekretaris = u
+			}
+		case "lurah":
+			if fallbackLurah == nil {
+				fallbackLurah = u
+			}
+		}
+		if u.Supervisor == nil && len(reportsByUser[u.ID]) > 0 {
+			if r == "staf" {
+				needSekretarisFallback = true
+			} else if r == "kasi" || r == "sekertaris" || r == "sekretaris" {
+				needLurahFallback = true
+			}
+		}
+	}
+	if needSekretarisFallback && fallbackSekretaris == nil {
+		if list, err := h.userService.GetUsersByRoles([]string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}); err == nil && len(list) > 0 {
+			fallbackSekretaris = &list[0]
+		}
+	}
+	if needLurahFallback && fallbackLurah == nil {
+		if list, err := h.userService.GetUsersByRoles([]string{"lurah", "Lurah"}); err == nil && len(list) > 0 {
+			fallbackLurah = &list[0]
+		}
+	}
+
 	// 6. Generate PDF per user using bulk-fetched reports
 	for _, user := range targetUsers {
 		reports := reportsByUser[user.ID]
@@ -633,6 +668,12 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		} else if user.Supervisor != nil {
 			supervisorName = user.Supervisor.Nama
 			supervisorNIP = user.Supervisor.NIP
+		} else if strings.ToLower(user.Role) == "staf" && fallbackSekretaris != nil {
+			supervisorName = fallbackSekretaris.Nama
+			supervisorNIP = fallbackSekretaris.NIP
+		} else if (strings.ToLower(user.Role) == "kasi" || strings.ToLower(user.Role) == "sekertaris" || strings.ToLower(user.Role) == "sekretaris") && fallbackLurah != nil {
+			supervisorName = fallbackLurah.Nama
+			supervisorNIP = fallbackLurah.NIP
 		}
 
 		if supervisorName != "" {

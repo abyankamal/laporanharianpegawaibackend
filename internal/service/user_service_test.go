@@ -443,6 +443,9 @@ func TestUpdateUser_AutoReassignSekertaris(t *testing.T) {
 		mockUserRepo.On("FindByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).
 			Return([]domain.User{oldSekertaris, *updatedUser}, nil).Once()
 		mockUserRepo.On("ReassignSupervisor", uint(5), uint(10), []uint(nil)).Return(int64(3), nil).Once()
+		mockUserRepo.On("FindByRoles", []string{"staf", "Staf"}).
+			Return([]domain.User{{ID: 11, Role: "staf", SupervisorID: nil}}, nil).Once()
+		mockUserRepo.On("ReassignSupervisor", uint(0), uint(10), []uint{11}).Return(int64(1), nil).Once()
 		mockUserRepo.On("FindByID", uint(10)).Return(updatedUser, nil).Once()
 
 		userSvc := NewUserService(mockUserRepo, mockSupervisorRepo)
@@ -474,6 +477,38 @@ func TestUpdateUser_AutoReassignSekertaris(t *testing.T) {
 
 		assert.NoError(t, err)
 		assert.Equal(t, "sekertaris", res.Role)
+		mockUserRepo.AssertExpectations(t)
+	})
+
+	t.Run("Auto-reassign subordinates when creating new sekertaris", func(t *testing.T) {
+		mockUserRepo := new(mocks.UserRepositoryMock)
+		mockSupervisorRepo := new(mocks.SupervisorRepositoryMock)
+
+		oldSekertaris := domain.User{ID: 5, NIP: "456", Nama: "Siti", Role: "sekertaris"}
+
+		mockUserRepo.On("FindByNIP", "789").Return(nil, errors.New("not found")).Once()
+		mockUserRepo.On("Create", mock.AnythingOfType("*domain.User")).Run(func(args mock.Arguments) {
+			u := args.Get(0).(*domain.User)
+			u.ID = 12
+		}).Return(nil).Once()
+		mockUserRepo.On("FindByRoles", []string{"sekertaris", "sekretaris", "Sekertaris", "Sekretaris"}).
+			Return([]domain.User{oldSekertaris}, nil).Once()
+		mockUserRepo.On("ReassignSupervisor", uint(5), uint(12), []uint(nil)).Return(int64(2), nil).Once()
+		mockUserRepo.On("FindByRoles", []string{"staf", "Staf"}).
+			Return([]domain.User{{ID: 13, Role: "staf", SupervisorID: nil}}, nil).Once()
+		mockUserRepo.On("ReassignSupervisor", uint(0), uint(12), []uint{13}).Return(int64(1), nil).Once()
+		mockUserRepo.On("FindByID", uint(12)).Return(&domain.User{ID: 12, NIP: "789", Nama: "Sekretaris Baru", Role: "sekertaris"}, nil).Once()
+
+		userSvc := NewUserService(mockUserRepo, mockSupervisorRepo)
+		res, err := userSvc.CreateUser(CreateUserRequest{
+			NIP:      "789",
+			Nama:     "Sekretaris Baru",
+			Password: "password123",
+			Role:     "sekertaris",
+		})
+
+		assert.NoError(t, err)
+		assert.Equal(t, uint(12), res.ID)
 		mockUserRepo.AssertExpectations(t)
 	})
 }
