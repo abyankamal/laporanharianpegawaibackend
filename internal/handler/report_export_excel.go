@@ -2,19 +2,14 @@ package handler
 
 import (
 	"archive/zip"
-	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/xuri/excelize/v2"
 
-	"laporanharianapi/internal/domain"
 	"laporanharianapi/internal/repository"
 )
 
@@ -30,54 +25,15 @@ func (h *ReportHandler) ExportReportRecapExcelHandler(c fiber.Ctx) error {
 	}
 	requesterID := uint(requesterIDFloat)
 
-	var targetUsers []domain.User
-	roleBase := strings.ToLower(requesterRole)
-	switch roleBase {
-	case "staf", "kasi":
-		// Only self
-		user, err := h.userService.GetUserByID(requesterID)
-		if err != nil {
-			return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data user")
-		}
-		targetUsers = []domain.User{*user}
-	case "sekertaris", "sekretaris":
-		// Sendiri dan staf
-		users, err := h.userService.GetUsersByRoles([]string{"staf", "Staf", "sekertaris", "Sekertaris"})
-		if err != nil {
-			return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data user")
-		}
-		targetUsers = users
-	default:
-		// Lurah (All users)
-		users, err := h.userService.GetAllUsers()
-		if err != nil {
-			return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data user")
-		}
-		targetUsers = users
+	targetUsers, _, statusErr, msgErr := h.resolveExportTargets(c, requesterID, requesterRole)
+	if statusErr != 0 {
+		return SendError(c, statusErr, msgErr)
 	}
 
-	// 2. Parse query parameters
-	startDateStr := c.Query("start_date")
-	endDateStr := c.Query("end_date")
-
-	var startDate, endDate time.Time
-	var err error
-
-	if startDateStr != "" && endDateStr != "" {
-		startDate, err = time.ParseInLocation("2006-01-02", startDateStr, time.Local)
-		if err != nil {
-			return SendError(c, fiber.StatusBadRequest, "Format start_date tidak valid")
-		}
-		endDate, err = time.ParseInLocation("2006-01-02", endDateStr, time.Local)
-		if err != nil {
-			return SendError(c, fiber.StatusBadRequest, "Format end_date tidak valid")
-		}
-		endDate = time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 23, 59, 59, 999999999, time.Local)
-	} else {
-		now := time.Now()
-		startDate = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
-		endDate = startDate.AddDate(0, 1, -1)
-		endDate = time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 23, 59, 59, 999999999, time.Local)
+	// 2. Parse query parameters (maksimal 365 hari)
+	startDate, endDate, dateErr := parseExportDateRange(c)
+	if dateErr != "" {
+		return SendError(c, fiber.StatusBadRequest, dateErr)
 	}
 
 	// 3. Setup excelize
@@ -98,12 +54,18 @@ func (h *ReportHandler) ExportReportRecapExcelHandler(c fiber.Ctx) error {
 	})
 	f.SetRowStyle(sheetName, 1, 1, style)
 
+	userIDs := make([]uint, 0, len(targetUsers))
+	for _, u := range targetUsers {
+		userIDs = append(userIDs, u.ID)
+	}
+	recapMap, err := h.reportService.GetReportRecapByUsers(userIDs, startDate, endDate)
+	if err != nil {
+		return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil rekap laporan")
+	}
+
 	row := 2
 	for index, user := range targetUsers {
-		rekap, err := h.reportService.GetReportRecap(user.ID, startDate, endDate)
-		if err != nil {
-			continue // skip error
-		}
+		rekap := recapMap[user.ID]
 
 		f.SetCellValue(sheetName, fmt.Sprintf("A%d", row), index+1)
 		f.SetCellValue(sheetName, fmt.Sprintf("B%d", row), user.NIP)
@@ -131,7 +93,7 @@ func (h *ReportHandler) ExportReportRecapExcelHandler(c fiber.Ctx) error {
 	return c.Type("xlsx").Send(buffer.Bytes())
 }
 
-// ExportReportAttachmentsHandler mendownload semua lampiran laporan dalam bentuk ZIP
+// ExportReportAttachmentsHandler mendownload semua lampiran laporan dalam bentuk ZIP secara streaming.
 func (h *ReportHandler) ExportReportAttachmentsHandler(c fiber.Ctx) error {
 	requesterIDFloat, ok := c.Locals("user_id").(float64)
 	if !ok {
@@ -143,108 +105,102 @@ func (h *ReportHandler) ExportReportAttachmentsHandler(c fiber.Ctx) error {
 		return SendError(c, fiber.StatusUnauthorized, "Role tidak ditemukan")
 	}
 
-	startDateStr := c.Query("start_date")
-	endDateStr := c.Query("end_date")
-
-	userID := 0
-	if u := c.Query("user_id"); u != "" {
-		userID, _ = strconv.Atoi(u)
+	targetUsers, targetUserIDs, statusErr, msgErr := h.resolveExportTargets(c, requesterID, requesterRole)
+	if statusErr != 0 {
+		return SendError(c, statusErr, msgErr)
 	}
 
-	roleBase := strings.ToLower(requesterRole)
-	switch roleBase {
-	case "staf", "kasi", "pegawai":
-		userID = int(requesterID)
-	case "sekertaris", "sekretaris":
-		// Validasi apakah target user bawahan atau staff jika userID beda dengan requester
-		if userID != 0 && userID != int(requesterID) {
-			targetUser, err := h.userService.GetUserByID(uint(userID))
-			if err != nil {
-				return SendError(c, fiber.StatusNotFound, "User yang dipilih tidak ditemukan")
-			}
-			targetRole := strings.ToLower(targetUser.Role)
-			if targetRole != "staf" {
-				return SendError(c, fiber.StatusForbidden, "Akses ditolak: Hanya dapat mengunduh laporan staf atau diri sendiri")
-			}
-		}
-	} // Lurah tidak butuh validasi target user
-
-	if startDateStr == "" || endDateStr == "" {
-		// default to beginning and end of current month if not provided
-		now := time.Now()
-		startDateStr = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local).Format("2006-01-02")
-		endDateStr = time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.Local).Format("2006-01-02")
+	startDate, endDate, dateErr := parseExportDateRange(c)
+	if dateErr != "" {
+		return SendError(c, fiber.StatusBadRequest, dateErr)
 	}
+
+	startDateStr := startDate.Format("2006-01-02")
+	endDateStr := endDate.Format("2006-01-02")
 
 	filter := repository.ReportFilter{
 		StartDate: startDateStr,
 		EndDate:   endDateStr,
-		UserID:    int(userID),
 		JabatanID: 0,
-		Limit:     100000, // get all without pagination
+		Limit:     10000,
 		Offset:    0,
+	}
+	if len(targetUserIDs) > 0 {
+		var ids []int
+		for _, u := range targetUsers {
+			ids = append(ids, int(u.ID))
+		}
+		filter.UserIDs = ids
 	}
 
 	reports, _, err := h.reportService.GetAllReports(filter, requesterRole, requesterID)
 	if err != nil {
-		return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data laporan: "+err.Error())
-	}
-
-	// Buat buffer untuk zip
-	buf := new(bytes.Buffer)
-	zipWriter := zip.NewWriter(buf)
-
-	for _, laporan := range reports {
-		dateFolder := laporan.WaktuPelaporan.Format("20060102")
-		employeeName := "Unknown"
-		if laporan.User != nil {
-			employeeName = laporan.User.Nama
-		}
-
-		folderName := fmt.Sprintf("%s_%s", dateFolder, employeeName)
-
-		// Fungsi helper untuk include file ke zip
-		addFileToZip := func(fileUrl string, folder string) {
-			if fileUrl == "" {
-				return
-			}
-
-			// Di database, path sudah disimpan relatif (misal: uploads/reports/images/uuid.jpg)
-			// Kita tinggal gunakan path tersebut.
-			localPath := filepath.Join(".", fileUrl)
-
-			if _, err := os.Stat(localPath); err == nil {
-				f, err := os.Open(localPath)
-				if err != nil {
-					return
-				}
-
-				// Nama file di dalam zip
-				filename := filepath.Base(fileUrl)
-				zipEntryPath := filepath.Join(folder, filename)
-				w, err := zipWriter.Create(zipEntryPath)
-				if err != nil {
-					f.Close()
-					return
-				}
-				io.Copy(w, f)
-				f.Close()
-			}
-		}
-
-		if laporan.FotoURL != nil {
-			addFileToZip(*laporan.FotoURL, folderName)
-		}
-		if laporan.DokumenURL != nil {
-			addFileToZip(*laporan.DokumenURL, folderName)
-		}
-	}
-
-	err = zipWriter.Close()
-	if err != nil {
-		return SendError(c, fiber.StatusInternalServerError, "Gagal membuat zip")
+		return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data laporan")
 	}
 
 	c.Set("Content-Disposition", fmt.Sprintf("attachment; filename=lampiran_laporan_%s_to_%s.zip", startDateStr, endDateStr))
-	return c.Type("zip").Send(buf.Bytes())
+	c.Set("Content-Type", "application/zip")
+
+	// Stream ZIP langsung ke response agar lampiran tidak menumpuk di RAM
+	pr, pw := io.Pipe()
+	go func() {
+		zipWriter := zip.NewWriter(pw)
+		addFileToZip := func(fileUrl string, folder string) error {
+			if fileUrl == "" {
+				return nil
+			}
+			localPath := filepath.Join(".", fileUrl)
+			if _, statErr := os.Stat(localPath); statErr != nil {
+				return nil
+			}
+			f, openErr := os.Open(localPath)
+			if openErr != nil {
+				return openErr
+			}
+			defer f.Close()
+
+			filename := filepath.Base(fileUrl)
+			zipEntryPath := filepath.Join(folder, filename)
+			w, createErr := zipWriter.Create(zipEntryPath)
+			if createErr != nil {
+				return createErr
+			}
+			if _, copyErr := io.Copy(w, f); copyErr != nil {
+				return copyErr
+			}
+			return nil
+		}
+
+		for _, laporan := range reports {
+			dateFolder := laporan.WaktuPelaporan.Format("20060102")
+			employeeName := "Unknown"
+			if laporan.User != nil {
+				employeeName = laporan.User.Nama
+			}
+			folderName := fmt.Sprintf("%s_%s", dateFolder, employeeName)
+
+			if laporan.FotoURL != nil {
+				if err := addFileToZip(*laporan.FotoURL, folderName); err != nil {
+					_ = zipWriter.Close()
+					_ = pw.CloseWithError(err)
+					return
+				}
+			}
+			if laporan.DokumenURL != nil {
+				if err := addFileToZip(*laporan.DokumenURL, folderName); err != nil {
+					_ = zipWriter.Close()
+					_ = pw.CloseWithError(err)
+					return
+				}
+			}
+		}
+
+		if err := zipWriter.Close(); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		_ = pw.Close()
+	}()
+
+	return c.SendStream(pr)
 }

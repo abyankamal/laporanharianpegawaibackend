@@ -49,6 +49,7 @@ type ReportService interface {
 	GetAllReports(filter repository.ReportFilter, requesterRole string, requesterID uint) ([]domain.Laporan, int64, error)
 	GetReportDetail(id uint, requesterRole string, requesterID uint) (*domain.Laporan, error)
 	GetReportRecap(userID uint, startDate, endDate time.Time) (*repository.ReportRecapResponse, error)
+	GetReportRecapByUsers(userIDs []uint, startDate, endDate time.Time) (map[uint]repository.ReportRecapResponse, error)
 	GetReportRecapAggregated(filter repository.ReportFilter, requesterRole string, requesterID uint) (*repository.ReportRecapResponse, error)
 	EvaluateReport(assessorID uint, assessorRole string, req EvaluateReportRequest) error
 	UpdateReport(id uint, judul string, deskripsi string, fileFoto *multipart.FileHeader, requesterID uint, requesterRole string) error
@@ -448,6 +449,11 @@ func (s *reportService) GetReportRecap(userID uint, startDate, endDate time.Time
 	// Sync alias untuk compatibility frontend lama
 	rekap.TotalDisetujui = rekap.TotalSudahDireview
 	return rekap, nil
+}
+
+// GetReportRecapByUsers menghitung rekap laporan untuk banyak user dalam satu query batch.
+func (s *reportService) GetReportRecapByUsers(userIDs []uint, startDate, endDate time.Time) (map[uint]repository.ReportRecapResponse, error) {
+	return s.reportRepo.GetReportRecapByUsers(userIDs, startDate, endDate)
 }
 
 // GetReportRecapAggregated menghitung agregasi status dan total jam kerja laporan untuk banyak user (RBAC applied).

@@ -41,6 +41,7 @@ type ReportRepository interface {
 	FindDuplicateOfflineReport(userID uint, waktu time.Time, deskripsi string) (*domain.Laporan, error)
 	GetByID(id uint) (*domain.Laporan, error)
 	GetReportRecap(userID uint, startDate time.Time, endDate time.Time) (*ReportRecapResponse, error)
+	GetReportRecapByUsers(userIDs []uint, startDate time.Time, endDate time.Time) (map[uint]ReportRecapResponse, error)
 	GetReportRecapAggregated(filter ReportFilter) (*ReportRecapResponse, error)
 	Update(laporan *domain.Laporan) error
 	Delete(id uint) error
@@ -233,5 +234,39 @@ func (r *reportRepository) GetReportRecapAggregated(filter ReportFilter) (*Repor
 	}
 	rekap.TotalDisetujui = rekap.TotalSudahDireview
 	return &rekap, nil
+}
+
+// GetReportRecapByUsers menghitung rekap laporan per user dalam satu query GROUP BY.
+func (r *reportRepository) GetReportRecapByUsers(userIDs []uint, startDate time.Time, endDate time.Time) (map[uint]ReportRecapResponse, error) {
+	result := make(map[uint]ReportRecapResponse)
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+
+	type userRecapRow struct {
+		UserID uint `gorm:"column:user_id"`
+		ReportRecapResponse
+	}
+	var rows []userRecapRow
+	err := r.db.Model(&domain.Laporan{}).
+		Select("user_id, "+
+			"COALESCE(COUNT(id), 0) as total_laporan, "+
+			"COALESCE(SUM(CASE WHEN status IN ('sudah_direview', 'disetujui', 'Disetujui') THEN 1 ELSE 0 END), 0) as total_sudah_direview, "+
+			"COALESCE(SUM(CASE WHEN status IN ('menunggu_review', 'Menunggu') THEN 1 ELSE 0 END), 0) as total_menunggu, "+
+			"COALESCE(SUM(CASE WHEN status IN ('ditolak', 'Ditolak') THEN 1 ELSE 0 END), 0) as total_ditolak, "+
+			"COALESCE(SUM(jam_kerja), 0) as total_jam_kerja").
+		Where("user_id IN ? AND waktu_pelaporan BETWEEN ? AND ?", userIDs, startDate, endDate).
+		Group("user_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	for _, row := range rows {
+		rec := row.ReportRecapResponse
+		rec.TotalDisetujui = rec.TotalSudahDireview
+		result[row.UserID] = rec
+	}
+	return result, nil
 }
 

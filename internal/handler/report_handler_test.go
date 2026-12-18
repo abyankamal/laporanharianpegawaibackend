@@ -57,6 +57,14 @@ func (m *ReportServiceMock) GetReportRecap(userID uint, startDate, endDate time.
 	return args.Get(0).(*repository.ReportRecapResponse), args.Error(1)
 }
 
+func (m *ReportServiceMock) GetReportRecapByUsers(userIDs []uint, startDate, endDate time.Time) (map[uint]repository.ReportRecapResponse, error) {
+	args := m.Called(userIDs, startDate, endDate)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[uint]repository.ReportRecapResponse), args.Error(1)
+}
+
 func (m *ReportServiceMock) GetReportRecapAggregated(filter repository.ReportFilter, requesterRole string, requesterID uint) (*repository.ReportRecapResponse, error) {
 	args := m.Called(filter, requesterRole, requesterID)
 	if args.Get(0) == nil {
