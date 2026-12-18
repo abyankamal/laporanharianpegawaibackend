@@ -55,6 +55,11 @@ func InitFirebase() error {
 	return nil
 }
 
+// IsReady mengembalikan true jika Firebase Messaging client sudah terinisialisasi.
+func IsReady() bool {
+	return client != nil
+}
+
 // SendPushNotification mengirimkan push notification ke device menggunakan FCM Token.
 func SendPushNotification(fcmToken string, title string, body string) error {
 	if client == nil {
@@ -76,7 +81,11 @@ func SendPushNotification(fcmToken string, title string, body string) error {
 	// Mengirim pesan ke perangkat yang sesuai dengan token
 	response, err := client.Send(context.Background(), message)
 	if err != nil {
-		log.Printf("❌ Gagal mengirim notifikasi (Token: %s): %v", fcmToken, err)
+		maskedToken := fcmToken
+		if len(maskedToken) > 8 {
+			maskedToken = maskedToken[:8] + "..."
+		}
+		log.Printf("❌ Gagal mengirim notifikasi (Token: %s): %v", maskedToken, err)
 		return err
 	}
 

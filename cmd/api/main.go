@@ -128,11 +128,12 @@ func main() {
 	// 4. SETUP FIBER APP
 	// =============================================
 	app := fiber.New(fiber.Config{
-		AppName:         "Laporan Harian API v1.0",
-		BodyLimit:       50 * 1024 * 1024, // 50 MB
-		ReadTimeout:     60 * time.Second, // Give more time for mobile uploads
-		WriteTimeout:    60 * time.Second,
-		IdleTimeout:     120 * time.Second,
+		AppName:           "Laporan Harian API v1.0",
+		BodyLimit:         200 * 1024 * 1024, // 200 MB (selaras dengan batas dokumen)
+		StreamRequestBody: true,              // Stream body agar upload besar tidak memenuhi RAM
+		ReadTimeout:       5 * time.Minute,   // Waktu cukup untuk upload 200 MB dari jaringan mobile
+		WriteTimeout:      5 * time.Minute,   // Waktu cukup untuk streaming ekspor tahunan
+		IdleTimeout:       120 * time.Second,
 		ReadBufferSize:  16 * 1024, // 16KB buff
 		WriteBufferSize: 16 * 1024,
 		ErrorHandler: func(c fiber.Ctx, err error) error {
@@ -165,7 +166,10 @@ func main() {
 	allowedOriginsEnv := os.Getenv("ALLOWED_ORIGINS")
 	var allowedOrigins []string
 	if allowedOriginsEnv == "" {
-		log.Println("⚠️  ALLOWED_ORIGINS tidak diset. Menggunakan '*' (tidak aman untuk production!)")
+		if strings.ToLower(os.Getenv("APP_ENV")) == "production" {
+			log.Fatal("❌ FATAL: ALLOWED_ORIGINS wajib dikonfigurasi pada mode production!")
+		}
+		log.Println("⚠️  ALLOWED_ORIGINS tidak diset. Menggunakan '*' (hanya untuk development!)")
 		allowedOrigins = []string{"*"}
 	} else {
 		for _, o := range strings.Split(allowedOriginsEnv, ",") {
@@ -194,7 +198,7 @@ func main() {
 			// Pastikan targetPath berada di dalam baseDir
 			absBase, err1 := filepath.Abs(baseDir)
 			absTarget, err2 := filepath.Abs(targetPath)
-			if err1 != nil || err2 != nil || !strings.HasPrefix(absTarget, absBase) {
+			if err1 != nil || err2 != nil || (absTarget != absBase && !strings.HasPrefix(absTarget, absBase+string(os.PathSeparator))) {
 				return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 					"status":  "error",
 					"message": "Akses file ditolak",
@@ -257,10 +261,15 @@ func main() {
 		port = "3000"
 	}
 
+	fcmStatus := "Nonaktif"
+	if fcm.IsReady() {
+		fcmStatus = "Ready (Firebase Admin SDK)"
+	}
+
 	log.Println("================================================")
 	log.Printf("🚀 Server berjalan di http://localhost:%s", port)
 	log.Println("🌍 Timezone : Asia/Jakarta (WIB)")
-	log.Println("✅ FCM Push  : Ready (Firebase Admin SDK)")
+	log.Printf("🔔 FCM Push : %s", fcmStatus)
 	log.Println("================================================")
 
 	log.Fatal(app.Listen(":" + port))
