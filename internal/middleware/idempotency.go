@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,6 +106,19 @@ func IdempotencyGuard(config ...IdempotencyConfig) fiber.Handler {
 		}
 	}
 
+	var locksMu sync.Mutex
+	keyLocks := make(map[string]*sync.Mutex)
+	getKeyLock := func(k string) *sync.Mutex {
+		locksMu.Lock()
+		defer locksMu.Unlock()
+		l, ok := keyLocks[k]
+		if !ok {
+			l = &sync.Mutex{}
+			keyLocks[k] = l
+		}
+		return l
+	}
+
 	return func(c fiber.Ctx) error {
 		key := c.Get(cfg.HeaderName)
 		// Jika client tidak menyertakan header Idempotency-Key, pass-through langsung (backward compatible)
@@ -112,19 +126,27 @@ func IdempotencyGuard(config ...IdempotencyConfig) fiber.Handler {
 			return c.Next()
 		}
 
-		// Identifikasi request: Path, Method, UserID (jika terotentikasi), dan Request Body
+		// Identifikasi request: Path, Method, UserID (jika terotentikasi), dan Request Body (kecuali multipart)
 		userID := ""
 		if uid := c.Locals("user_id"); uid != nil {
 			userID = fmt.Sprintf("%v", uid)
 		}
 
-		bodyBytes := c.Body()
 		hasher := sha256.New()
 		hasher.Write([]byte(c.Method()))
 		hasher.Write([]byte(c.Path()))
 		hasher.Write([]byte(userID))
-		hasher.Write(bodyBytes)
+		if strings.HasPrefix(strings.ToLower(c.Get(fiber.HeaderContentType)), "multipart/form-data") {
+			hasher.Write([]byte(key))
+		} else {
+			hasher.Write(c.Body())
+		}
 		currentHash := hex.EncodeToString(hasher.Sum(nil))
+
+		// Kunci per-key agar request paralel dengan Idempotency-Key sama tidak mengeksekusi handler ganda
+		kLock := getKeyLock(userID + ":" + key)
+		kLock.Lock()
+		defer kLock.Unlock()
 
 		// Cek apakah key sudah pernah digunakan sebelumnya
 		if entry, exists := cfg.Store.Get(key); exists {

@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
@@ -96,4 +98,53 @@ func TestMiddleware_IdempotencyGuard(t *testing.T) {
 		// Counter tidak boleh berubah
 		assert.Equal(t, int64(3), atomic.LoadInt64(&counter))
 	})
+
+	t.Run("Multipart form-data replay dengan Idempotency-Key sama tanpa hash body", func(t *testing.T) {
+		req1 := httptest.NewRequest(http.MethodPost, "/create-resource", bytes.NewBufferString("--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b--"))
+		req1.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		req1.Header.Set("Idempotency-Key", "multipart-key-1")
+		resp1, err := app.Test(req1)
+		assert.NoError(t, err)
+		assert.Equal(t, fiber.StatusCreated, resp1.StatusCode)
+
+		req2 := httptest.NewRequest(http.MethodPost, "/create-resource", bytes.NewBufferString("--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n2\r\n--b--"))
+		req2.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		req2.Header.Set("Idempotency-Key", "multipart-key-1")
+		resp2, err := app.Test(req2)
+		assert.NoError(t, err)
+		assert.Equal(t, fiber.StatusCreated, resp2.StatusCode)
+		assert.Equal(t, "HIT - Idempotent Replay", resp2.Header.Get("X-Cache-Lookup"))
+		assert.Equal(t, int64(4), atomic.LoadInt64(&counter))
+	})
+}
+
+func TestMiddleware_IdempotencyGuard_ConcurrentSameKey(t *testing.T) {
+	app := fiber.New()
+	var counter int64
+	store := middleware.NewMemoryIdempotencyStore()
+
+	app.Post("/concurrent", middleware.IdempotencyGuard(middleware.IdempotencyConfig{
+		Store: store,
+	}), func(c fiber.Ctx) error {
+		time.Sleep(30 * time.Millisecond)
+		val := atomic.AddInt64(&counter, 1)
+		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"count": val})
+	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "/concurrent", bytes.NewBufferString(`{"x":1}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "concurrent-key")
+			resp, err := app.Test(req)
+			assert.NoError(t, err)
+			assert.Equal(t, fiber.StatusCreated, resp.StatusCode)
+		}()
+	}
+	wg.Wait()
+
+	assert.Equal(t, int64(1), atomic.LoadInt64(&counter))
 }
