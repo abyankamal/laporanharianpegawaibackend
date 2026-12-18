@@ -7,3 +7,6 @@ serviceAccountKey.json
 *.pem
 *.key
 *.p12
+api
+api-*
+error_output.txt

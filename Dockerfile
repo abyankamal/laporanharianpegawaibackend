@@ -26,8 +26,6 @@ WORKDIR /app
 COPY --from=builder /app/api-server .
 
 # Meng-copy file pendukung
-COPY --from=builder /app/.env .
-COPY --from=builder /app/serviceAccountKey.json .
 COPY --from=builder /app/images ./images
 
 # Membuat direktori uploads jika belum ada

@@ -38,6 +38,7 @@ services:
       # Menyimpan folder images dan uploads agar persisten di host
       - ./images:/app/images
       - ./uploads:/app/uploads
+      - ./serviceAccountKey.json:/app/serviceAccountKey.json:ro
 
 volumes:
   db_data:
