@@ -75,39 +75,27 @@ func (r *reportRepository) CreateFileLaporan(file *domain.FileLaporan) error {
 	return r.db.Create(file).Error
 }
 
-// GetAll mengambil semua laporan berdasarkan filter yang diberikan.
-// Mengembalikan slice laporan, total count, dan error.
-func (r *reportRepository) GetAll(filter ReportFilter) ([]domain.Laporan, int64, error) {
-	var reports []domain.Laporan
-	var total int64
+func applyReportFilter(db *gorm.DB, filter ReportFilter) *gorm.DB {
+	query := db.Model(&domain.Laporan{})
 
-	query := r.db.Model(&domain.Laporan{})
-
-	// Filter berdasarkan tanggal mulai (menggunakan waktu_pelaporan)
 	if filter.StartDate != "" {
 		query = query.Where("laporan.waktu_pelaporan >= ?", filter.StartDate+" 00:00:00")
 	}
 
-	// Filter berdasarkan tanggal akhir (menggunakan waktu_pelaporan)
 	if filter.EndDate != "" {
 		query = query.Where("laporan.waktu_pelaporan <= ?", filter.EndDate+" 23:59:59")
 	}
 
-	// Filter berdasarkan user_id / user_ids
 	if len(filter.UserIDs) > 0 {
 		query = query.Where("laporan.user_id IN ?", filter.UserIDs)
 	} else if filter.UserID > 0 {
 		query = query.Where("laporan.user_id = ?", filter.UserID)
 	}
 
-	// Flag untuk tracking apakah sudah JOIN users
 	needsJoin := false
-
-	// Filter berdasarkan role user (untuk RBAC - misal sekertaris hanya lihat laporan staf)
 	if filter.UserRole != "" {
 		needsJoin = true
 		if filter.OwnID > 0 {
-			// Jika ada OwnID (Sekertaris), tampilkan laporan staf OR laporan miliknya sendiri
 			query = query.Joins("JOIN users ON users.id = laporan.user_id").
 				Where("(users.role = ? OR laporan.user_id = ?)", filter.UserRole, filter.OwnID)
 		} else {
@@ -116,13 +104,23 @@ func (r *reportRepository) GetAll(filter ReportFilter) ([]domain.Laporan, int64,
 		}
 	}
 
-	// Filter berdasarkan jabatan_id (melalui join tabel users)
 	if filter.JabatanID > 0 {
 		if !needsJoin {
 			query = query.Joins("JOIN users ON users.id = laporan.user_id")
 		}
 		query = query.Where("users.jabatan_id = ?", filter.JabatanID)
 	}
+
+	return query
+}
+
+// GetAll mengambil semua laporan berdasarkan filter yang diberikan.
+// Mengembalikan slice laporan, total count, dan error.
+func (r *reportRepository) GetAll(filter ReportFilter) ([]domain.Laporan, int64, error) {
+	var reports []domain.Laporan
+	var total int64
+
+	query := applyReportFilter(r.db, filter)
 
 	// Hitung total data sebelum pagination (untuk metadata response)
 	if err := query.Count(&total).Error; err != nil {
@@ -145,7 +143,7 @@ func (r *reportRepository) GetAll(filter ReportFilter) ([]domain.Laporan, int64,
 		Preload("User.Jabatan").
 		Preload("User.Supervisor").
 		Preload("TugasOrganisasi").
-		Order("laporan.waktu_pelaporan " + sortDir).
+		Order("laporan.waktu_pelaporan " + sortDir + ", laporan.id " + sortDir).
 		Limit(limit).
 		Offset(filter.Offset).
 		Find(&reports).Error
@@ -208,40 +206,7 @@ func (r *reportRepository) GetReportRecap(userID uint, startDate time.Time, endD
 func (r *reportRepository) GetReportRecapAggregated(filter ReportFilter) (*ReportRecapResponse, error) {
 	var rekap ReportRecapResponse
 
-	query := r.db.Model(&domain.Laporan{})
-
-	if filter.StartDate != "" {
-		query = query.Where("laporan.waktu_pelaporan >= ?", filter.StartDate+" 00:00:00")
-	}
-
-	if filter.EndDate != "" {
-		query = query.Where("laporan.waktu_pelaporan <= ?", filter.EndDate+" 23:59:59")
-	}
-
-	if len(filter.UserIDs) > 0 {
-		query = query.Where("laporan.user_id IN ?", filter.UserIDs)
-	} else if filter.UserID > 0 {
-		query = query.Where("laporan.user_id = ?", filter.UserID)
-	}
-
-	needsJoin := false
-	if filter.UserRole != "" {
-		needsJoin = true
-		if filter.OwnID > 0 {
-			query = query.Joins("JOIN users ON users.id = laporan.user_id").
-				Where("(users.role = ? OR laporan.user_id = ?)", filter.UserRole, filter.OwnID)
-		} else {
-			query = query.Joins("JOIN users ON users.id = laporan.user_id").
-				Where("users.role = ?", filter.UserRole)
-		}
-	}
-
-	if filter.JabatanID > 0 {
-		if !needsJoin {
-			query = query.Joins("JOIN users ON users.id = laporan.user_id")
-		}
-		query = query.Where("users.jabatan_id = ?", filter.JabatanID)
-	}
+	query := applyReportFilter(r.db, filter)
 
 	err := query.Select("COALESCE(COUNT(laporan.id), 0) as total_laporan, " +
 		"COALESCE(SUM(CASE WHEN laporan.status IN ('sudah_direview', 'disetujui', 'Disetujui') THEN 1 ELSE 0 END), 0) as total_sudah_direview, " +
