@@ -310,7 +310,7 @@ func TestCreateReport_Success_Backdating_OfflineSync(t *testing.T) {
 
 		mockHolidayRepo.On("CheckIsHoliday", mock.Anything).Return(false, nil)
 		mockWorkHourRepo.On("Get").Return(&domain.WorkHour{JamPulang: "16:00"}, nil)
-		mockReportRepo.On("GetAll", mock.Anything).Return([]domain.Laporan{}, int64(0), nil)
+		mockReportRepo.On("FindDuplicateOfflineReport", uint(1), mock.Anything, "Selesai 2 hari lalu offline").Return(nil, nil)
 		mockReportRepo.On("Create", mock.Anything).Return(nil)
 
 		reportSvc := NewReportService(mockReportRepo, mockHolidayRepo, mockWorkHourRepo, nil, nil, nil)
@@ -349,7 +349,7 @@ func TestCreateReport_Success_Backdating_OfflineSync(t *testing.T) {
 			WaktuPelaporan: pastTime,
 		}
 
-		mockReportRepo.On("GetAll", mock.Anything).Return([]domain.Laporan{existingReport}, int64(1), nil)
+		mockReportRepo.On("FindDuplicateOfflineReport", uint(1), pastTime, "Selesai kemarin offline").Return(&existingReport, nil)
 
 		reportSvc := NewReportService(mockReportRepo, mockHolidayRepo, mockWorkHourRepo, nil, nil, nil)
 

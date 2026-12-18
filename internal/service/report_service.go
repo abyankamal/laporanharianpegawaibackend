@@ -112,19 +112,9 @@ func (s *reportService) CreateReport(input ReportInput) (*domain.Laporan, error)
 
 	// 0.1 Idempotency Guard: Cegah duplikasi laporan saat retry sinkronisasi offline
 	if input.IsOfflineSync {
-		existingReports, _, errFind := s.reportRepo.GetAll(repository.ReportFilter{
-			UserID:    int(input.UserID),
-			StartDate: input.WaktuPelaporan.Format("2006-01-02"),
-			EndDate:   input.WaktuPelaporan.Format("2006-01-02"),
-			Limit:     50,
-		})
-		if errFind == nil {
-			for _, r := range existingReports {
-				if r.DeskripsiHasil == input.DeskripsiHasil && r.WaktuPelaporan.Equal(input.WaktuPelaporan) {
-					// Mengembalikan laporan yang sudah tersimpan sebelumnya secara idempoten
-					return &r, nil
-				}
-			}
+		if existing, errFind := s.reportRepo.FindDuplicateOfflineReport(input.UserID, input.WaktuPelaporan, input.DeskripsiHasil); errFind == nil && existing != nil {
+			// Mengembalikan laporan yang sudah tersimpan sebelumnya secara idempoten
+			return existing, nil
 		}
 	}
 

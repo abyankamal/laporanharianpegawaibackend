@@ -38,6 +38,7 @@ type ReportRepository interface {
 	CreateFileLaporan(file *domain.FileLaporan) error
 	GetFileByReportID(reportID uint) (*domain.FileLaporan, error)
 	GetAll(filter ReportFilter) ([]domain.Laporan, int64, error)
+	FindDuplicateOfflineReport(userID uint, waktu time.Time, deskripsi string) (*domain.Laporan, error)
 	GetByID(id uint) (*domain.Laporan, error)
 	GetReportRecap(userID uint, startDate time.Time, endDate time.Time) (*ReportRecapResponse, error)
 	GetReportRecapAggregated(filter ReportFilter) (*ReportRecapResponse, error)
@@ -153,6 +154,18 @@ func (r *reportRepository) GetAll(filter ReportFilter) ([]domain.Laporan, int64,
 	}
 
 	return reports, total, nil
+}
+
+// FindDuplicateOfflineReport mencari laporan duplikat untuk sinkronisasi offline tanpa preload relasi.
+func (r *reportRepository) FindDuplicateOfflineReport(userID uint, waktu time.Time, deskripsi string) (*domain.Laporan, error) {
+	var laporan domain.Laporan
+	err := r.db.
+		Where("user_id = ? AND waktu_pelaporan = ? AND deskripsi_hasil = ?", userID, waktu, deskripsi).
+		First(&laporan).Error
+	if err != nil {
+		return nil, err
+	}
+	return &laporan, nil
 }
 
 // GetByID mengambil satu laporan berdasarkan ID beserta relasinya.
