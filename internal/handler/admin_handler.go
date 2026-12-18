@@ -48,9 +48,22 @@ func (h *AdminHandler) GetRekapLaporan(c fiber.Ctx) error {
 // GetLaporanExport menghandle request export data Excel/PDF
 // Endpoint ini menggunakan filter yang sama tanpa limit dan offset
 func (h *AdminHandler) GetLaporanExport(c fiber.Ctx) error {
+	startDateStr := c.Query("start_date")
+	endDateStr := c.Query("end_date")
+	if startDateStr != "" && endDateStr != "" {
+		startDate, err1 := time.ParseInLocation("2006-01-02", startDateStr, time.Local)
+		endDate, err2 := time.ParseInLocation("2006-01-02", endDateStr, time.Local)
+		if err1 != nil || err2 != nil {
+			return SendError(c, fiber.StatusBadRequest, "Format tanggal tidak valid (gunakan YYYY-MM-DD)")
+		}
+		if endDate.Sub(startDate) > 365*24*time.Hour {
+			return SendError(c, fiber.StatusBadRequest, "Rentang tanggal ekspor maksimal 365 hari")
+		}
+	}
+
 	filter := repository.AdminReportFilter{
-		StartDate:    c.Query("start_date"),
-		EndDate:      c.Query("end_date"),
+		StartDate:    startDateStr,
+		EndDate:      endDateStr,
 		StatusWaktu:  c.Query("status_waktu"),
 		StatusReview: c.Query("status_review"),
 		Search:       c.Query("search"),

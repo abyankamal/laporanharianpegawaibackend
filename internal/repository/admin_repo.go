@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"time"
+
 	"laporanharianapi/internal/domain"
 
 	"gorm.io/gorm"
@@ -183,20 +185,22 @@ func (r *adminRepository) GetDashboardSummaryAdmin() (*DashboardSummaryResponse,
 		return nil, err
 	}
 
-	todayStr := "CURDATE()" // Syntax MariaDB/MySQL untuk mendapatkan hari ini YYYY-MM-DD
+	now := time.Now()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	todayEnd := todayStart.AddDate(0, 0, 1)
 
 	// 2. Laporan Masuk Hari Ini
-	if err := r.db.Model(&domain.Laporan{}).Where("DATE(waktu_pelaporan) = " + todayStr).Count(&summary.Statistik.LaporanMasuk).Error; err != nil {
+	if err := r.db.Model(&domain.Laporan{}).Where("waktu_pelaporan >= ? AND waktu_pelaporan < ?", todayStart, todayEnd).Count(&summary.Statistik.LaporanMasuk).Error; err != nil {
 		return nil, err
 	}
 
 	// 3. Tepat Waktu Hari Ini
-	if err := r.db.Model(&domain.Laporan{}).Where("DATE(waktu_pelaporan) = "+todayStr+" AND is_overtime = ?", false).Count(&summary.Statistik.TepatWaktu).Error; err != nil {
+	if err := r.db.Model(&domain.Laporan{}).Where("waktu_pelaporan >= ? AND waktu_pelaporan < ? AND is_overtime = ?", todayStart, todayEnd, false).Count(&summary.Statistik.TepatWaktu).Error; err != nil {
 		return nil, err
 	}
 
 	// 4. Lembur Hari Ini
-	if err := r.db.Model(&domain.Laporan{}).Where("DATE(waktu_pelaporan) = "+todayStr+" AND is_overtime = ?", true).Count(&summary.Statistik.Lembur).Error; err != nil {
+	if err := r.db.Model(&domain.Laporan{}).Where("waktu_pelaporan >= ? AND waktu_pelaporan < ? AND is_overtime = ?", todayStart, todayEnd, true).Count(&summary.Statistik.Lembur).Error; err != nil {
 		return nil, err
 	}
 
@@ -204,8 +208,8 @@ func (r *adminRepository) GetDashboardSummaryAdmin() (*DashboardSummaryResponse,
 	// Ambil 5 teratas untuk hari ini
 	if err := r.db.Model(&domain.Laporan{}).
 		Preload("User").
-		Where("DATE(waktu_pelaporan) = " + todayStr).
-		Order("waktu_pelaporan DESC").
+		Where("waktu_pelaporan >= ? AND waktu_pelaporan < ?", todayStart, todayEnd).
+		Order("waktu_pelaporan DESC, id DESC").
 		Limit(5).
 		Find(&summary.LaporanTerbaru).Error; err != nil {
 		return nil, err
@@ -225,7 +229,7 @@ func (r *adminRepository) GetDashboardSummaryAdmin() (*DashboardSummaryResponse,
 	// D. AGENDA / TUGAS ORGANISASI
 	// Ambil dari TugasOrganisasi yang belum kedaluwarsa
 	if err := r.db.Model(&domain.TugasOrganisasi{}).
-		Where("DATE(deadline) >= " + todayStr).
+		Where("deadline >= ?", todayStart).
 		Order("deadline ASC").
 		Limit(5).
 		Find(&summary.Agenda).Error; err != nil {
@@ -271,9 +275,13 @@ func buildRekapLaporanQuery(db *gorm.DB, filter AdminReportFilter) *gorm.DB {
 		}
 	}
 
-	// Filter Status Review ("menunggu_review" atau "sudah_direview") (Bukan "Semua")
+	// Filter Status Review ("menunggu_review", "sudah_direview", "disetujui", "ditolak") (Bukan "Semua")
 	if filter.StatusReview != "" && filter.StatusReview != "Semua" {
-		query = query.Where("laporan.status = ?", filter.StatusReview)
+		if filter.StatusReview == domain.StatusLaporanSudahDireview || filter.StatusReview == domain.StatusLaporanDisetujui {
+			query = query.Where("laporan.status IN ?", []string{domain.StatusLaporanSudahDireview, domain.StatusLaporanDisetujui, "Disetujui"})
+		} else {
+			query = query.Where("laporan.status = ?", filter.StatusReview)
+		}
 	}
 
 	// Filter Search (Pencarian Nama, NIP, ATAU Jabatan)
@@ -316,7 +324,7 @@ func (r *adminRepository) GetRekapLaporanAdmin(filter AdminReportFilter) (*Admin
 		Preload("User").
 		Preload("User.Jabatan").
 		Preload("TugasOrganisasi").
-		Order("laporan.waktu_pelaporan DESC").
+		Order("laporan.waktu_pelaporan DESC, laporan.id DESC").
 		Offset(offset).
 		Limit(filter.Limit).
 		Find(&reports).Error
@@ -341,12 +349,13 @@ func (r *adminRepository) GetLaporanExportAdmin(filter AdminReportFilter) ([]dom
 	// Bangun base query filter yang identik
 	query := buildRekapLaporanQuery(r.db, filter)
 
-	// Lansung Preload, Order, dan Tarik data tanpa Offset dan Limit
+	// Tarik data dengan batas aman agar tidak OOM jika filter tanggal kosong
 	err := query.
 		Preload("User").
 		Preload("User.Jabatan").
 		Preload("TugasOrganisasi").
-		Order("laporan.waktu_pelaporan DESC").
+		Order("laporan.waktu_pelaporan DESC, laporan.id DESC").
+		Limit(5000).
 		Find(&reports).Error
 
 	if err != nil {
@@ -420,6 +429,14 @@ func (r *adminRepository) UpdatePengumumanAdmin(id uint, pengumuman *domain.Noti
 }
 
 func (r *adminRepository) DeletePengumumanAdmin(id uint) error {
-	r.db.Where("notification_id = ?", id).Delete(&domain.NotificationRead{})
-	return r.db.Where("id = ? AND kategori = 'Sistem'", id).Delete(&domain.Notification{}).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("id = ? AND kategori = 'Sistem'", id).Delete(&domain.Notification{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Where("notification_id = ?", id).Delete(&domain.NotificationRead{}).Error
+	})
 }

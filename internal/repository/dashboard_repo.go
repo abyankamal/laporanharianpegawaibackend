@@ -35,7 +35,7 @@ func (r *dashboardRepository) CountLaporanByUserAndMonth(userID uint, year int, 
 	endDate := startDate.AddDate(0, 1, 0) // Awal bulan berikutnya
 
 	err := r.db.Table("laporan").
-		Where("user_id = ? AND created_at >= ? AND created_at < ?", userID, startDate, endDate).
+		Where("user_id = ? AND waktu_pelaporan >= ? AND waktu_pelaporan < ?", userID, startDate, endDate).
 		Count(&count).Error
 
 	return count, err
@@ -54,10 +54,12 @@ func (r *dashboardRepository) CountTugasOrganisasiByUser(userID uint) (int64, er
 // CountLaporanHariIni menghitung total semua laporan yang masuk hari ini.
 func (r *dashboardRepository) CountLaporanHariIni() (int64, error) {
 	var count int64
-	today := time.Now().Format("2006-01-02")
+	now := time.Now()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	todayEnd := todayStart.AddDate(0, 0, 1)
 
 	err := r.db.Table("laporan").
-		Where("created_at >= ? AND created_at < ?", today+" 00:00:00", today+" 23:59:59").
+		Where("waktu_pelaporan >= ? AND waktu_pelaporan < ?", todayStart, todayEnd).
 		Count(&count).Error
 	return count, err
 }
@@ -65,11 +67,13 @@ func (r *dashboardRepository) CountLaporanHariIni() (int64, error) {
 // CountLaporanHariIniByRole menghitung laporan hari ini dari user dengan role tertentu.
 func (r *dashboardRepository) CountLaporanHariIniByRole(role string) (int64, error) {
 	var count int64
-	today := time.Now().Format("2006-01-02")
+	now := time.Now()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	todayEnd := todayStart.AddDate(0, 0, 1)
 
 	err := r.db.Table("laporan").
 		Joins("JOIN users ON users.id = laporan.user_id").
-		Where("users.role = ? AND laporan.created_at >= ? AND laporan.created_at < ?", role, today+" 00:00:00", today+" 23:59:59").
+		Where("users.role = ? AND laporan.waktu_pelaporan >= ? AND laporan.waktu_pelaporan < ?", role, todayStart, todayEnd).
 		Count(&count).Error
 	return count, err
 }
@@ -85,7 +89,7 @@ func (r *dashboardRepository) CountTugasPendingHariIni(userID uint) (int64, erro
 
 	err := r.db.Table("tugas_organisasi").
 		Joins("JOIN tugas_assignees ON tugas_assignees.tugas_organisasi_id = tugas_organisasi.id").
-		Joins("LEFT JOIN laporan ON laporan.tugas_organisasi_id = tugas_organisasi.id AND laporan.user_id = tugas_assignees.user_id AND laporan.tipe_laporan = ? AND laporan.created_at >= ? AND laporan.created_at < ?", true, todayStart, todayEnd).
+		Joins("LEFT JOIN laporan ON laporan.tugas_organisasi_id = tugas_organisasi.id AND laporan.user_id = tugas_assignees.user_id AND laporan.tipe_laporan = ? AND laporan.waktu_pelaporan >= ? AND laporan.waktu_pelaporan < ?", true, todayStart, todayEnd).
 		Where("tugas_assignees.user_id = ? AND laporan.id IS NULL", userID).
 		Count(&count).Error
 
@@ -100,7 +104,7 @@ func (r *dashboardRepository) GetRecentLaporan(userID uint, limit int) ([]domain
 	}
 	err := r.db.Model(&domain.Laporan{}).
 		Where("user_id = ?", userID).
-		Order("created_at DESC").
+		Order("waktu_pelaporan DESC, id DESC").
 		Limit(limit).
 		Find(&reports).Error
 	return reports, err

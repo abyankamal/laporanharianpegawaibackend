@@ -164,13 +164,13 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 
 	// 3. Fetch laporan in a single bulk query (Solusi N+1)
 	filter := repository.ReportFilter{
-		Limit:     1000000, 
+		Limit:     1000000,
 		Offset:    0,
 		StartDate: startDate.Format("2006-01-02"),
 		EndDate:   endDate.Format("2006-01-02"),
-		SortOrder: "asc", 
+		SortOrder: "asc",
 	}
-	
+
 	if len(targetUserIDs) > 0 {
 		var ids []int
 		for _, u := range targetUsers {
@@ -300,12 +300,12 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 	wg.Wait() // Tunggu semua foto diproses
 
 	// 5. Setup PDF (F4 = 215.9mm x 330.2mm)
-	pdf := fpdf.New("P", "mm", "A4", "") 
+	pdf := fpdf.New("P", "mm", "A4", "")
 	f4Size := fpdf.SizeType{Wd: 215.9, Ht: 330.2}
 
 	marginL, marginR := 15.0, 15.0
 	pdf.SetMargins(marginL, 20, marginR)
-	pageW := 215.9 - marginL - marginR 
+	pageW := 215.9 - marginL - marginR
 
 	// Init cached logos
 	cachedLogosOnce.Do(loadLogosToCache)
@@ -321,9 +321,9 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 	}
 
 	logoFiles := []logoTarget{
-		{"logo.png", 12.0},             
-		{"logo_berakhlak.png", 8.0},    
-		{"Logo_EVP.png", 8.0},          
+		{"logo.png", 12.0},
+		{"logo_berakhlak.png", 8.0},
+		{"Logo_EVP.png", 8.0},
 	}
 
 	splashName := "splash_illustration.png"
@@ -331,22 +331,22 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 	pdf.SetHeaderFuncMode(func() {
 		// Watermark
 		if infoSplash := pdf.GetImageInfo(splashName); infoSplash != nil {
-			splashW := 90.0 
+			splashW := 90.0
 			splashH := splashW * float64(infoSplash.Height()) / float64(infoSplash.Width())
-			
+
 			splashX := (215.9 - splashW) / 2
 			splashY := (330.2 - splashH) / 2
 
-			pdf.SetAlpha(0.15, "Normal") 
+			pdf.SetAlpha(0.15, "Normal")
 			opt := fpdf.ImageOptions{ImageType: "JPEG", ReadDpi: false}
 			pdf.ImageOptions(splashName, splashX, splashY, splashW, splashH, false, opt, 0, "")
-			pdf.SetAlpha(1.0, "Normal") 
+			pdf.SetAlpha(1.0, "Normal")
 		}
 
 		// Logo Header
 		logoX := marginL
 		baseY := 3.0
-		baseH := 12.0 
+		baseH := 12.0
 
 		for _, logo := range logoFiles {
 			if info := pdf.GetImageInfo(logo.file); info != nil {
@@ -363,10 +363,10 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 
 	getIndonesianMonth := func(m time.Month) string {
 		months := map[time.Month]string{
-			time.January:   "Januari", time.February:  "Februari", time.March:     "Maret",
-			time.April:     "April", time.May:       "Mei", time.June:      "Juni",
-			time.July:      "Juli", time.August:    "Agustus", time.September: "September",
-			time.October:   "Oktober", time.November:  "November", time.December:  "Desember",
+			time.January: "Januari", time.February: "Februari", time.March: "Maret",
+			time.April: "April", time.May: "Mei", time.June: "Juni",
+			time.July: "Juli", time.August: "Agustus", time.September: "September",
+			time.October: "Oktober", time.November: "November", time.December: "Desember",
 		}
 		return months[m]
 	}
@@ -442,10 +442,10 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		return totalLines
 	}
 
-	rowFillAlt := false 
+	rowFillAlt := false
 
 	addReportRow := func(no int, laporan domain.Laporan) {
-		lineH := 4.5 
+		lineH := 4.5
 
 		jenis := "Individu"
 		if laporan.TipeLaporan {
@@ -491,15 +491,21 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		rowsTanggal := 2
 
 		maxTextRows := rowsJenis
-		if rowsJudul > maxTextRows { maxTextRows = rowsJudul }
-		if rowsDesc > maxTextRows { maxTextRows = rowsDesc }
-		if rowsTanggal > maxTextRows { maxTextRows = rowsTanggal }
+		if rowsJudul > maxTextRows {
+			maxTextRows = rowsJudul
+		}
+		if rowsDesc > maxTextRows {
+			maxTextRows = rowsDesc
+		}
+		if rowsTanggal > maxTextRows {
+			maxTextRows = rowsTanggal
+		}
 		rowH := float64(maxTextRows)*lineH + 4
 
 		photoH := 0.0
 		photoW := 0.0
 		photoPath := ""
-		var photoBytes []byte 
+		var photoBytes []byte
 
 		if pimg, ok := processedImages[laporan.ID]; ok {
 			photoW = pimg.Width
@@ -538,7 +544,9 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 				rows := calcTextRows(txt, w, 7)
 				realTextH := float64(rows) * lineH
 				offsetY := (h - realTextH) / 2
-				if offsetY < 0 { offsetY = 0 }
+				if offsetY < 0 {
+					offsetY = 0
+				}
 				pdf.SetXY(x, y+offsetY)
 				pdf.MultiCell(w, lineH, txt, "0", align, false)
 			}
@@ -592,9 +600,10 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 			}
 		}
 		if u.Supervisor == nil && len(reportsByUser[u.ID]) > 0 {
-			if r == "staf" {
+			switch r {
+			case "staf":
 				needSekretarisFallback = true
-			} else if r == "kasi" || r == "sekertaris" || r == "sekretaris" {
+			case "kasi", "sekertaris", "sekretaris":
 				needLurahFallback = true
 			}
 		}
@@ -688,9 +697,9 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		}
 
 		pdf.SetFont("Arial", "", 10)
-		rightX := pageW - 60 + marginL 
+		rightX := pageW - 60 + marginL
 		pdf.SetXY(rightX, sigY)
-		pdf.CellFormat(60, 5, "", "", 2, "C", false, 0, "") 
+		pdf.CellFormat(60, 5, "", "", 2, "C", false, 0, "")
 		pdf.CellFormat(60, 5, "Yang Dinilai,", "", 2, "C", false, 0, "")
 
 		pdf.Ln(20)
