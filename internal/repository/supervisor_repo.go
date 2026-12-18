@@ -28,9 +28,13 @@ func (r *supervisorRepository) GetSupervisor() (*domain.LurahSupervisor, error) 
 	err := r.db.First(&supervisor).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			// Jika belum ada, panggil seed default
-			r.SeedDefault()
-			return r.GetSupervisor()
+			if seedErr := r.SeedDefault(); seedErr != nil {
+				return nil, seedErr
+			}
+			if err := r.db.First(&supervisor).Error; err != nil {
+				return nil, err
+			}
+			return &supervisor, nil
 		}
 		return nil, err
 	}

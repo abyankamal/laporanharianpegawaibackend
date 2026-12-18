@@ -103,13 +103,24 @@ func (r *userRepository) DeleteWithCleanup(id uint) ([]string, error) {
 		}
 
 		// 3. Clear record terkait di tabel lain
-		tx.Where("user_id = ?", id).Delete(&domain.Notification{})
-		tx.Where("user_id = ?", id).Delete(&domain.NotificationRead{})
-		tx.Where("user_id = ? OR penilai_id = ?", id, id).Delete(&domain.Penilaian{})
+		if err := tx.Where("user_id = ?", id).Delete(&domain.Notification{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&domain.NotificationRead{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&domain.Penilaian{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&domain.Penilaian{}).Where("penilai_id = ?", id).Update("penilai_id", nil).Error; err != nil {
+			return err
+		}
 
 		// 4. Koleksi file path dari laporan (foto_url & dokumen_url) dan file_laporan sebelum dihapus
 		var userReports []domain.Laporan
-		tx.Where("user_id = ?", id).Find(&userReports)
+		if err := tx.Where("user_id = ?", id).Find(&userReports).Error; err != nil {
+			return err
+		}
 		for _, rp := range userReports {
 			if rp.FotoURL != nil && *rp.FotoURL != "" {
 				filePaths = append(filePaths, *rp.FotoURL)
@@ -120,17 +131,18 @@ func (r *userRepository) DeleteWithCleanup(id uint) ([]string, error) {
 		}
 
 		var reportFiles []domain.FileLaporan
-		tx.Joins("JOIN laporan ON laporan.id = file_laporan.laporan_id").
+		if err := tx.Joins("JOIN laporan ON laporan.id = file_laporan.laporan_id").
 			Where("laporan.user_id = ?", id).
-			Find(&reportFiles)
+			Find(&reportFiles).Error; err != nil {
+			return err
+		}
 
 		for _, f := range reportFiles {
 			filePaths = append(filePaths, f.FilePath)
 		}
 
 		// 5. Hapus file_laporan dan laporan
-		// GORM delete by query might not trigger hooks if any, but fine for simple delete
-		if err := tx.Exec("DELETE file_laporan FROM file_laporan JOIN laporan ON laporan.id = file_laporan.laporan_id WHERE laporan.user_id = ?", id).Error; err != nil {
+		if err := tx.Exec("DELETE FROM file_laporan WHERE laporan_id IN (SELECT id FROM laporan WHERE user_id = ?)", id).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("user_id = ?", id).Delete(&domain.Laporan{}).Error; err != nil {
@@ -138,21 +150,35 @@ func (r *userRepository) DeleteWithCleanup(id uint) ([]string, error) {
 		}
 
 		// 6. Hapus tugas_organisasi yang dibuat oleh user ini
-		// Sebelum itu, ambil file bukti tugas jika ada
+		// Sebelum itu, ambil file bukti tugas jika ada dan lepas referensi dari laporan
 		var tugasDocs []domain.TugasOrganisasi
-		tx.Where("created_by = ?", id).Find(&tugasDocs)
+		if err := tx.Where("created_by = ?", id).Find(&tugasDocs).Error; err != nil {
+			return err
+		}
 		for _, t := range tugasDocs {
 			if t.FileBukti != nil && *t.FileBukti != "" {
 				filePaths = append(filePaths, *t.FileBukti)
 			}
-			// Hapus assignees untuk tugas ini
-			tx.Exec("DELETE FROM tugas_assignees WHERE tugas_organisasi_id = ?", t.ID)
+			if err := tx.Exec("DELETE FROM tugas_assignees WHERE tugas_organisasi_id = ?", t.ID).Error; err != nil {
+				return err
+			}
 		}
-		tx.Where("created_by = ?", id).Delete(&domain.TugasOrganisasi{})
+		if len(tugasDocs) > 0 {
+			if err := tx.Model(&domain.Laporan{}).
+				Where("tugas_organisasi_id IN (SELECT id FROM tugas_organisasi WHERE created_by = ?)", id).
+				Update("tugas_organisasi_id", nil).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("created_by = ?", id).Delete(&domain.TugasOrganisasi{}).Error; err != nil {
+			return err
+		}
 
 		// 7. Bersihkan Absensi dan kumpulkan file selfie
 		var absensis []domain.Absensi
-		tx.Where("user_id = ?", id).Find(&absensis)
+		if err := tx.Where("user_id = ?", id).Find(&absensis).Error; err != nil {
+			return err
+		}
 		for _, a := range absensis {
 			if a.SelfieMasukPath != nil && *a.SelfieMasukPath != "" {
 				filePaths = append(filePaths, *a.SelfieMasukPath)
@@ -161,18 +187,26 @@ func (r *userRepository) DeleteWithCleanup(id uint) ([]string, error) {
 				filePaths = append(filePaths, *a.SelfiePulangPath)
 			}
 		}
-		tx.Where("user_id = ?", id).Delete(&domain.Absensi{})
+		if err := tx.Where("user_id = ?", id).Delete(&domain.Absensi{}).Error; err != nil {
+			return err
+		}
 
 		// 8. Bersihkan Pengajuan Izin dan kumpulkan dokumen lampiran
 		var izins []domain.PengajuanIzin
-		tx.Where("user_id = ?", id).Find(&izins)
+		if err := tx.Where("user_id = ?", id).Find(&izins).Error; err != nil {
+			return err
+		}
 		for _, iz := range izins {
 			if iz.DokumenPath != nil && *iz.DokumenPath != "" {
 				filePaths = append(filePaths, *iz.DokumenPath)
 			}
 		}
-		tx.Model(&domain.PengajuanIzin{}).Where("approved_by = ?", id).Update("approved_by", nil)
-		tx.Where("user_id = ?", id).Delete(&domain.PengajuanIzin{})
+		if err := tx.Model(&domain.PengajuanIzin{}).Where("approved_by = ?", id).Update("approved_by", nil).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&domain.PengajuanIzin{}).Error; err != nil {
+			return err
+		}
 
 		// 9. Pindahkan supervisor_id bawahan ke sekertaris pengganti jika ada, atau nullify
 		var replacementID *uint
@@ -184,9 +218,13 @@ func (r *userRepository) DeleteWithCleanup(id uint) ([]string, error) {
 			}
 		}
 		if replacementID != nil {
-			tx.Model(&domain.User{}).Where("supervisor_id = ?", id).Update("supervisor_id", *replacementID)
+			if err := tx.Model(&domain.User{}).Where("supervisor_id = ?", id).Update("supervisor_id", *replacementID).Error; err != nil {
+				return err
+			}
 		} else {
-			tx.Model(&domain.User{}).Where("supervisor_id = ?", id).Update("supervisor_id", nil)
+			if err := tx.Model(&domain.User{}).Where("supervisor_id = ?", id).Update("supervisor_id", nil).Error; err != nil {
+				return err
+			}
 		}
 
 		// 10. Akhirnya hapus User

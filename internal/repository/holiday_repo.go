@@ -70,8 +70,7 @@ func (r *holidayRepository) CheckIsHoliday(date time.Time) (bool, error) {
 		Count(&count).Error
 
 	if err != nil {
-		// Jika tabel tidak ada atau error, asumsikan bukan hari libur
-		return false, nil
+		return false, err
 	}
 
 	return count > 0, nil

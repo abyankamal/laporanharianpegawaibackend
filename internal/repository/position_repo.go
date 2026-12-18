@@ -31,7 +31,10 @@ func (r *jabatanRepository) GetAll() ([]domain.RefJabatan, error) {
 func (r *jabatanRepository) GetByID(id uint) (*domain.RefJabatan, error) {
 	var jabatan domain.RefJabatan
 	err := r.db.First(&jabatan, id).Error
-	return &jabatan, err
+	if err != nil {
+		return nil, err
+	}
+	return &jabatan, nil
 }
 
 func (r *jabatanRepository) Create(jabatan *domain.RefJabatan) error {
