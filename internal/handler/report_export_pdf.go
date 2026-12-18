@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +59,117 @@ func loadLogosToCache() {
 	}
 }
 
+const (
+	maxExportDays      = 365
+	maxPDFMultiUserDay = 31
+	maxPDFReports      = 500
+)
+
+// resolveExportTargets menentukan daftar user target dan ID berdasarkan RBAC dan query user_id/user_ids.
+func (h *ReportHandler) resolveExportTargets(c fiber.Ctx, requesterID uint, requesterRole string) ([]domain.User, []uint, int, string) {
+	targetUserIDsStr := c.Query("user_ids")
+	if targetUserIDsStr == "" {
+		targetUserIDsStr = c.Query("user_id")
+	}
+
+	var targetUserIDs []uint
+	if targetUserIDsStr != "" {
+		for _, part := range strings.Split(targetUserIDsStr, ",") {
+			part = strings.TrimSpace(part)
+			if id, err := strconv.Atoi(part); err == nil && id > 0 {
+				targetUserIDs = append(targetUserIDs, uint(id))
+			}
+		}
+	}
+
+	roleBase := domain.NormalizeRole(requesterRole)
+	var targetUsers []domain.User
+
+	switch roleBase {
+	case domain.RoleStaf, domain.RoleKasi:
+		user, err := h.userService.GetUserByID(requesterID)
+		if err != nil {
+			return nil, nil, fiber.StatusInternalServerError, "Gagal mengambil data user"
+		}
+		targetUsers = []domain.User{*user}
+		targetUserIDs = []uint{requesterID}
+
+	case domain.RoleSekertaris:
+		if len(targetUserIDs) > 0 {
+			for _, id := range targetUserIDs {
+				user, err := h.userService.GetUserByID(id)
+				if err != nil {
+					return nil, nil, fiber.StatusNotFound, fmt.Sprintf("User dengan ID %d tidak ditemukan", id)
+				}
+				if domain.NormalizeRole(user.Role) != domain.RoleStaf && user.ID != requesterID {
+					return nil, nil, fiber.StatusForbidden, fmt.Sprintf("Akses ditolak: Tidak dapat mengekspor laporan user dengan ID %d", id)
+				}
+				targetUsers = append(targetUsers, *user)
+			}
+		} else {
+			users, err := h.userService.GetUsersByRoles([]string{"staf", "Staf", "sekertaris", "Sekertaris", "sekretaris", "Sekretaris"})
+			if err != nil {
+				return nil, nil, fiber.StatusInternalServerError, "Gagal mengambil data user"
+			}
+			targetUsers = users
+		}
+
+	default: // Lurah / Admin
+		if len(targetUserIDs) > 0 {
+			for _, id := range targetUserIDs {
+				user, err := h.userService.GetUserByID(id)
+				if err != nil {
+					return nil, nil, fiber.StatusNotFound, fmt.Sprintf("User dengan ID %d tidak ditemukan", id)
+				}
+				targetUsers = append(targetUsers, *user)
+			}
+		} else {
+			users, err := h.userService.GetAllUsers()
+			if err != nil {
+				return nil, nil, fiber.StatusInternalServerError, "Gagal mengambil data user"
+			}
+			targetUsers = users
+		}
+	}
+
+	return targetUsers, targetUserIDs, 0, ""
+}
+
+// parseExportDateRange mem-parse start_date dan end_date dengan batas maksimal 365 hari.
+func parseExportDateRange(c fiber.Ctx) (time.Time, time.Time, string) {
+	startDateStr := c.Query("start_date")
+	endDateStr := c.Query("end_date")
+
+	var startDate, endDate time.Time
+	var err error
+
+	if startDateStr != "" && endDateStr != "" {
+		startDate, err = time.ParseInLocation("2006-01-02", startDateStr, time.Local)
+		if err != nil {
+			return time.Time{}, time.Time{}, "Format start_date tidak valid"
+		}
+		endDate, err = time.ParseInLocation("2006-01-02", endDateStr, time.Local)
+		if err != nil {
+			return time.Time{}, time.Time{}, "Format end_date tidak valid"
+		}
+		endDate = time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 23, 59, 59, 999999999, time.Local)
+	} else {
+		now := time.Now()
+		startDate = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+		endDate = startDate.AddDate(0, 1, -1)
+		endDate = time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 23, 59, 59, 999999999, time.Local)
+	}
+
+	if endDate.Before(startDate) {
+		return time.Time{}, time.Time{}, "end_date tidak boleh lebih kecil dari start_date"
+	}
+	if endDate.Sub(startDate) > time.Duration(maxExportDays+1)*24*time.Hour {
+		return time.Time{}, time.Time{}, fmt.Sprintf("Rentang tanggal ekspor maksimal %d hari", maxExportDays)
+	}
+
+	return startDate, endDate, ""
+}
+
 func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 	requesterIDFloat, ok := c.Locals("user_id").(float64)
 	if !ok {
@@ -71,100 +181,25 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 	if !ok {
 		return SendError(c, fiber.StatusUnauthorized, "Role tidak ditemukan")
 	}
-	roleBase := strings.ToLower(requesterRole)
 
 	// 1. Tentukan target users berdasarkan RBAC
-	targetUserIDsStr := c.Query("user_ids")
-	if targetUserIDsStr == "" {
-		targetUserIDsStr = c.Query("user_id")
+	targetUsers, targetUserIDs, statusErr, msgErr := h.resolveExportTargets(c, requesterID, requesterRole)
+	if statusErr != 0 {
+		return SendError(c, statusErr, msgErr)
 	}
 
-	var targetUserIDs []uint
-	if targetUserIDsStr != "" {
-		parts := strings.Split(targetUserIDsStr, ",")
-		for _, part := range parts {
-			part = strings.TrimSpace(part)
-			if id, err := strconv.Atoi(part); err == nil && id > 0 {
-				targetUserIDs = append(targetUserIDs, uint(id))
-			}
-		}
+	// 2. Parse dan validasi rentang tanggal (maks 365 hari; >31 hari wajib pilih user)
+	startDate, endDate, dateErr := parseExportDateRange(c)
+	if dateErr != "" {
+		return SendError(c, fiber.StatusBadRequest, dateErr)
+	}
+	if endDate.Sub(startDate) > time.Duration(maxPDFMultiUserDay+1)*24*time.Hour && len(targetUserIDs) == 0 {
+		return SendError(c, fiber.StatusBadRequest, "Ekspor PDF lebih dari 31 hari wajib memilih minimal satu pegawai (user_id/user_ids)")
 	}
 
-	var targetUsers []domain.User
-
-	switch roleBase {
-	case "staf", "kasi":
-		user, err := h.userService.GetUserByID(requesterID)
-		if err != nil {
-			return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data user")
-		}
-		targetUsers = []domain.User{*user}
-
-	case "sekertaris", "sekretaris":
-		if len(targetUserIDs) > 0 {
-			for _, id := range targetUserIDs {
-				user, err := h.userService.GetUserByID(id)
-				if err != nil {
-					return SendError(c, fiber.StatusNotFound, fmt.Sprintf("User dengan ID %d tidak ditemukan", id))
-				}
-				roleLower := strings.ToLower(user.Role)
-				if roleLower != "staf" && roleLower != "kasi" && roleLower != "sekertaris" && roleLower != "sekretaris" {
-					return SendError(c, fiber.StatusForbidden, fmt.Sprintf("Akses ditolak: Tidak dapat mengekspor laporan user dengan ID %d", id))
-				}
-				targetUsers = append(targetUsers, *user)
-			}
-		} else {
-			users, err := h.userService.GetUsersByRoles([]string{"staf", "Staf", "kasi", "Kasi", "sekertaris", "Sekertaris"})
-			if err != nil {
-				return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data user")
-			}
-			targetUsers = users
-		}
-
-	default: // Lurah
-		if len(targetUserIDs) > 0 {
-			for _, id := range targetUserIDs {
-				user, err := h.userService.GetUserByID(id)
-				if err != nil {
-					return SendError(c, fiber.StatusNotFound, fmt.Sprintf("User dengan ID %d tidak ditemukan", id))
-				}
-				targetUsers = append(targetUsers, *user)
-			}
-		} else {
-			users, err := h.userService.GetAllUsers()
-			if err != nil {
-				return SendError(c, fiber.StatusInternalServerError, "Gagal mengambil data user")
-			}
-			targetUsers = users
-		}
-	}
-
-	// 2. Parse tanggal
-	startDateStr := c.Query("start_date")
-	endDateStr := c.Query("end_date")
-
-	var startDate, endDate time.Time
-	var err error
-	if startDateStr != "" && endDateStr != "" {
-		startDate, err = time.ParseInLocation("2006-01-02", startDateStr, time.Local)
-		if err != nil {
-			return SendError(c, fiber.StatusBadRequest, "Format start_date tidak valid")
-		}
-		endDate, err = time.ParseInLocation("2006-01-02", endDateStr, time.Local)
-		if err != nil {
-			return SendError(c, fiber.StatusBadRequest, "Format end_date tidak valid")
-		}
-		endDate = time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 23, 59, 59, 999999999, time.Local)
-	} else {
-		now := time.Now()
-		startDate = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
-		endDate = startDate.AddDate(0, 1, -1)
-		endDate = time.Date(endDate.Year(), endDate.Month(), endDate.Day(), 23, 59, 59, 999999999, time.Local)
-	}
-
-	// 3. Fetch laporan in a single bulk query (Solusi N+1)
+	// 3. Fetch laporan dalam satu query dengan batas aman
 	filter := repository.ReportFilter{
-		Limit:     1000000,
+		Limit:     maxPDFReports + 1,
 		Offset:    0,
 		StartDate: startDate.Format("2006-01-02"),
 		EndDate:   endDate.Format("2006-01-02"),
@@ -183,6 +218,9 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 	allReports, _, err := h.reportService.GetAllReports(filter, requesterRole, requesterID)
 	if err != nil {
 		return ErrorResponse(c, err)
+	}
+	if len(allReports) > maxPDFReports {
+		return SendError(c, fiber.StatusBadRequest, fmt.Sprintf("Jumlah laporan melebihi batas maksimal %d laporan per PDF. Persempit rentang tanggal atau filter pegawai.", maxPDFReports))
 	}
 
 	// Group reports by user ID
@@ -224,13 +262,8 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 	}
 	jobs := make(chan Job, len(allReports))
 
-	numWorkers := runtime.NumCPU()
-	if numWorkers < 4 {
-		numWorkers = 4
-	}
-	if numWorkers > 16 {
-		numWorkers = 16
-	}
+	// Batasi 2 worker agar konsumsi RAM saat decode gambar terkendali di VPS 1 GB
+	const numWorkers = 2
 	for w := 0; w < numWorkers; w++ {
 		wg.Add(1)
 		go func() {
@@ -248,8 +281,9 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 					localPath = filepath.Join(cwd, filepath.FromSlash(p))
 				}
 
-				if _, statErr := os.Stat(localPath); statErr == nil {
-					img, openErr := imaging.Open(localPath, imaging.AutoOrientation(true))
+				if f, openFileErr := os.Open(localPath); openFileErr == nil {
+					img, openErr := imaging.Decode(f, imaging.AutoOrientation(true))
+					_ = f.Close()
 					if openErr == nil {
 						maxW := colW[5] - 2
 						maxH := 70.0
@@ -570,6 +604,7 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 			opt := fpdf.ImageOptions{ImageType: "JPEG", ReadDpi: false}
 			pdf.RegisterImageOptionsReader(imgName, opt, bytes.NewReader(photoBytes))
 			pdf.ImageOptions(imgName, imgX, imgY, photoW, photoH, false, opt, 0, "")
+			delete(processedImages, laporan.ID)
 		} else if laporan.FotoURL != nil && *laporan.FotoURL != "" {
 			pdf.SetXY(fotoX, startY+(rowH/2)-2)
 			pdf.SetFont("Arial", "I", 6)
@@ -671,10 +706,7 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		pdf.SetX(leftX)
 		supervisorName := ""
 		supervisorNIP := ""
-		if strings.ToLower(user.Role) == "lurah" {
-			supervisorName = "Rena Sudrajat, S.Sos., M.Si"
-			supervisorNIP = "197208241992031003"
-		} else if user.Supervisor != nil {
+		if user.Supervisor != nil {
 			supervisorName = user.Supervisor.Nama
 			supervisorNIP = user.Supervisor.NIP
 		} else if strings.ToLower(user.Role) == "staf" && fallbackSekretaris != nil {
