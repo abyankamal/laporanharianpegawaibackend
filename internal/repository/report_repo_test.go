@@ -108,3 +108,35 @@ func TestReportRepository_GetAll_StablePaginationTieBreaker(t *testing.T) {
 	assert.Less(t, page1[0].ID, page1[1].ID)
 	assert.Less(t, page1[1].ID, page2[0].ID)
 }
+
+func TestReportRepository_GetReportRecapByUsers(t *testing.T) {
+	db := setupReportTestDB(t)
+	repo := NewReportRepository(db)
+
+	u1 := domain.User{NIP: "4001", Nama: "User 1", Password: "x", Role: "staf"}
+	u2 := domain.User{NIP: "4002", Nama: "User 2", Password: "x", Role: "staf"}
+	require.NoError(t, db.Create(&u1).Error)
+	require.NoError(t, db.Create(&u2).Error)
+
+	t1 := time.Date(2026, 3, 10, 9, 0, 0, 0, time.Local)
+	require.NoError(t, db.Create(&domain.Laporan{UserID: &u1.ID, JudulKegiatan: "A", DeskripsiHasil: "D", WaktuPelaporan: t1, Status: "disetujui", JamKerja: 4}).Error)
+	require.NoError(t, db.Create(&domain.Laporan{UserID: &u1.ID, JudulKegiatan: "B", DeskripsiHasil: "D", WaktuPelaporan: t1, Status: "menunggu_review", JamKerja: 2}).Error)
+	require.NoError(t, db.Create(&domain.Laporan{UserID: &u2.ID, JudulKegiatan: "C", DeskripsiHasil: "D", WaktuPelaporan: t1, Status: "ditolak", JamKerja: 1}).Error)
+
+	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local)
+	end := time.Date(2026, 3, 31, 23, 59, 59, 0, time.Local)
+
+	recapMap, err := repo.GetReportRecapByUsers([]uint{u1.ID, u2.ID}, start, end)
+	require.NoError(t, err)
+	assert.Equal(t, 2, recapMap[u1.ID].TotalLaporan)
+	assert.Equal(t, 1, recapMap[u1.ID].TotalSudahDireview)
+	assert.Equal(t, 1, recapMap[u1.ID].TotalMenunggu)
+	assert.Equal(t, 6, recapMap[u1.ID].TotalJamKerja)
+
+	assert.Equal(t, 1, recapMap[u2.ID].TotalLaporan)
+	assert.Equal(t, 1, recapMap[u2.ID].TotalDitolak)
+
+	emptyMap, err := repo.GetReportRecapByUsers(nil, start, end)
+	require.NoError(t, err)
+	assert.Empty(t, emptyMap)
+}

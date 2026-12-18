@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"sync"
 	"time"
@@ -106,18 +107,8 @@ func IdempotencyGuard(config ...IdempotencyConfig) fiber.Handler {
 		}
 	}
 
-	var locksMu sync.Mutex
-	keyLocks := make(map[string]*sync.Mutex)
-	getKeyLock := func(k string) *sync.Mutex {
-		locksMu.Lock()
-		defer locksMu.Unlock()
-		l, ok := keyLocks[k]
-		if !ok {
-			l = &sync.Mutex{}
-			keyLocks[k] = l
-		}
-		return l
-	}
+	// Fixed-size mutex shards agar key lock tidak membocorkan memori jangka panjang
+	var keyShards [64]sync.Mutex
 
 	return func(c fiber.Ctx) error {
 		key := c.Get(cfg.HeaderName)
@@ -143,8 +134,10 @@ func IdempotencyGuard(config ...IdempotencyConfig) fiber.Handler {
 		}
 		currentHash := hex.EncodeToString(hasher.Sum(nil))
 
-		// Kunci per-key agar request paralel dengan Idempotency-Key sama tidak mengeksekusi handler ganda
-		kLock := getKeyLock(userID + ":" + key)
+		// Kunci per-shard agar request paralel dengan Idempotency-Key sama tidak mengeksekusi handler ganda
+		shardHasher := fnv.New32a()
+		_, _ = shardHasher.Write([]byte(userID + ":" + key))
+		kLock := &keyShards[shardHasher.Sum32()%uint32(len(keyShards))]
 		kLock.Lock()
 		defer kLock.Unlock()
 
