@@ -87,7 +87,7 @@ type Laporan struct {
 	TugasOrganisasiID *uint     `gorm:"column:tugas_organisasi_id" json:"tugas_organisasi_id"` // nullable, for linking to organizational tasks
 	JudulKegiatan     string    `gorm:"column:judul_kegiatan;type:varchar(255)" json:"judul_kegiatan"`
 	DeskripsiHasil    string    `gorm:"column:deskripsi_hasil;type:text" json:"deskripsi_hasil"`
-	WaktuPelaporan    time.Time `gorm:"column:waktu_pelaporan" json:"waktu_pelaporan"`
+	WaktuPelaporan    time.Time `gorm:"column:waktu_pelaporan;index" json:"waktu_pelaporan"`
 	IsOvertime        bool      `gorm:"column:is_overtime;default:false" json:"is_overtime"`
 	LokasiLat         *string   `gorm:"column:lokasi_lat;type:varchar(50)" json:"lokasi_lat"`
 	LokasiLong        *string   `gorm:"column:lokasi_long;type:varchar(50)" json:"lokasi_long"`
