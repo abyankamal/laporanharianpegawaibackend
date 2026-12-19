@@ -73,22 +73,6 @@ func TestExport_DateRangeExceeds365Days_Returns400(t *testing.T) {
 	}
 }
 
-func TestExportPDF_Over31DaysWithoutUserFilter_Returns400(t *testing.T) {
-	mockReportSvc := new(ReportServiceMock)
-	mockUserSvc := new(UserServiceMock)
-	h := NewReportHandler(mockReportSvc, mockUserSvc)
-
-	mockUserSvc.On("GetAllUsers").Return([]domain.User{
-		{ID: 1, NIP: "1001", Nama: "Pegawai", Role: "staf"},
-	}, nil)
-
-	app := setupExportTestApp("lurah", 1, h)
-	req := httptest.NewRequest(http.MethodGet, "/export/pdf?start_date=2026-01-01&end_date=2026-03-01", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	assert.Equal(t, fiber.StatusBadRequest, resp.StatusCode)
-}
-
 func TestExportPDF_Exceeds500Reports_Returns400(t *testing.T) {
 	mockReportSvc := new(ReportServiceMock)
 	mockUserSvc := new(UserServiceMock)

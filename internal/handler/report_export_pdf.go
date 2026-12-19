@@ -60,9 +60,8 @@ func loadLogosToCache() {
 }
 
 const (
-	maxExportDays      = 365
-	maxPDFMultiUserDay = 31
-	maxPDFReports      = 500
+	maxExportDays = 365
+	maxPDFReports = 500
 )
 
 // resolveExportTargets menentukan daftar user target dan ID berdasarkan RBAC dan query user_id/user_ids.
@@ -188,13 +187,10 @@ func (h *ReportHandler) ExportReportPDFHandler(c fiber.Ctx) error {
 		return SendError(c, statusErr, msgErr)
 	}
 
-	// 2. Parse dan validasi rentang tanggal (maks 365 hari; >31 hari wajib pilih user)
+	// 2. Parse dan validasi rentang tanggal (maks 365 hari)
 	startDate, endDate, dateErr := parseExportDateRange(c)
 	if dateErr != "" {
 		return SendError(c, fiber.StatusBadRequest, dateErr)
-	}
-	if endDate.Sub(startDate) > time.Duration(maxPDFMultiUserDay+1)*24*time.Hour && len(targetUserIDs) == 0 {
-		return SendError(c, fiber.StatusBadRequest, "Ekspor PDF lebih dari 31 hari wajib memilih minimal satu pegawai (user_id/user_ids)")
 	}
 
 	// 3. Fetch laporan dalam satu query dengan batas aman
